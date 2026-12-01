@@ -1270,6 +1270,41 @@ function porCodigo(ca,cb,na,nb){const a=ordenCodigo(ca),b=ordenCodigo(cb);
 function listaProvs(ff){const cod={};ff.forEach(f=>{const k=claveProv(f);if(!cod[k])cod[k]=codigoProv(f);});
   return Object.keys(cod).map(k=>({k,n:nombreCanonico(k),c:cod[k]})).sort((a,b)=>porCodigo(a.c,b.c,a.n,b.n));}
 const opcProv=p=>(p.c?p.c+' ':'')+p.n;
+// Buscador en «Todos los proveedores» (Verónica, 01/12/2026: «no aparece Geancar»). Cada línea
+// empieza por el código, así que teclear el nombre en el desplegable de Windows no llevaba a
+// ningún sitio. Ahora se escribe («gean», «3615») y la lista se queda con lo que lo contiene;
+// el <select> sigue debajo, oculto, y es el que guarda el valor y avisa del cambio.
+const sinTildes=t=>String(t||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+function buscadorProv(id){
+  const s=document.getElementById(id);if(!s||s.dataset.buscador)return;s.dataset.buscador='1';
+  const caja=document.createElement('span');caja.style.cssText='position:relative;display:inline-block';
+  const inp=document.createElement('input');inp.type='text';inp.className='sel';inp.style.cssText='width:15rem;cursor:text';
+  inp.placeholder='Todos los proveedores';inp.autocomplete='off';inp.setAttribute('aria-label','Buscar proveedor');
+  const lista=document.createElement('div');
+  lista.style.cssText='display:none;position:absolute;left:0;top:calc(100% + 4px);z-index:60;min-width:100%;width:max-content;max-width:28rem;max-height:340px;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 24px rgba(15,23,42,.14);padding:4px 0;font-size:13px';
+  s.parentNode.insertBefore(caja,s);caja.appendChild(inp);caja.appendChild(lista);caja.appendChild(s);s.style.display='none';
+  const ops=[...s.options].map(o=>({v:o.value,t:o.textContent,b:sinTildes(o.textContent)}));
+  const texto=()=>s.value?(ops.find(o=>o.v===s.value)||{}).t||'':'';
+  inp.value=texto();
+  let vis=[],act=0;
+  const pinta=()=>{const q=sinTildes(inp.value.trim());
+    vis=q&&q!==sinTildes(texto())?ops.filter(o=>!o.v||o.b.includes(q)):ops;
+    if(act>=vis.length)act=0;
+    lista.innerHTML=vis.length>1||!q?vis.map((o,i)=>`<div data-i="${i}" style="padding:6px 12px;cursor:pointer;white-space:nowrap;${i===act?'background:#e8f0fe;':''}${o.v===s.value?'font-weight:700;':''}">${esc(o.t)}</div>`).join('')
+      :'<div style="padding:6px 12px;color:var(--muted)">Ningún proveedor con eso</div>';
+    lista.style.display='block';const a=lista.querySelector(`[data-i="${act}"]`);if(a)a.scrollIntoView({block:'nearest'});};
+  const elegir=o=>{lista.style.display='none';if(!o)return;inp.value=o.v?o.t:'';
+    if(s.value!==o.v){s.value=o.v;s.dispatchEvent(new Event('change',{bubbles:true}));}inp.blur();};
+  inp.onfocus=()=>{inp.select();act=Math.max(0,ops.findIndex(o=>o.v===s.value));pinta();};
+  inp.oninput=()=>{act=vis.length&&inp.value.trim()?1:0;pinta();};
+  inp.onkeydown=e=>{
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!vis.length)return;act=(act+(e.key==='ArrowDown'?1:-1)+vis.length)%vis.length;pinta();}
+    else if(e.key==='Enter'){e.preventDefault();if(vis.length>1||!inp.value.trim())elegir(vis[act]);}
+    else if(e.key==='Escape'){inp.value=texto();lista.style.display='none';inp.blur();}};
+  lista.onmousedown=e=>{e.preventDefault();const d=e.target.closest('[data-i]');if(d)elegir(vis[+d.dataset.i]);};
+  inp.onblur=()=>{lista.style.display='none';inp.value=texto();};
+}
+function buscadoresProv(){['f-prov','ap-prov','pg-prov'].forEach(buscadorProv);}
 function badgeSinCodigo(f){
   return codigoProv(f)?'':'<span class="bdg sincond" title="Proveedor sin código AS400: ábrela y escríbelo una vez">sin código</span>';
 }
@@ -1685,7 +1720,7 @@ function render(){
   else if(state.view==='aprobadas')c.innerHTML=viewAprobadas();
   else if(state.view==='registro')c.innerHTML=viewRegistro();
   else if(state.view==='excel')c.innerHTML=viewExcel();
-  bindContent();bindRango();
+  bindContent();bindRango();buscadoresProv();
   if(state.view==='facturas'||state.view==='aprobadas')bindSeleccion();
   if(state.view==='registro')bindRegistro();
   if(state.view==='excel')bindExcel();
@@ -2068,7 +2103,18 @@ function textosBusqueda(f){
   return [f.numero_factura,nombreProv(f),nombreLeido(f),p.nombre,c.nombre,c.clave,codigoProv(f),nifProv(f),cifDe(f),
           formaPago(f).texto,f.forma_pago_factura];
 }
-function casaBusqueda(f,q){return textosBusqueda(f).some(v=>coincide(v,q));}
+// Paqui (27/11/2026): buscando «6220» (NADINE) salía una de BYG porque su nº FRA0362202 lleva
+// «6220» dentro. Si lo escrito es solo un número y es el código de algún proveedor, se buscan
+// las facturas de ESE proveedor; si no es un código, se busca como siempre (también en el nº).
+let _codigosProv={de:null,set:null};
+function esCodigoProv(q){
+  q=String(q||'').trim();if(!/^\d+$/.test(q))return false;
+  if(_codigosProv.de!==state.facturas){_codigosProv={de:state.facturas,set:new Set(state.facturas.map(f=>String(codigoProv(f)||'').trim()).filter(Boolean))};}
+  return _codigosProv.set.has(q);
+}
+function casaBusqueda(f,q){
+  if(esCodigoProv(q))return String(codigoProv(f)||'').trim()===String(q).trim();
+  return textosBusqueda(f).some(v=>coincide(v,q));}
 // Lo mismo para las facturas que no están cargadas (eliminadas, otros periodos)
 function casaLigera(l,q){
   const p=(l.proveedor_id&&state.provPorId&&state.provPorId.get(l.proveedor_id))||{};

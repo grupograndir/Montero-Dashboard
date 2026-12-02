@@ -798,8 +798,21 @@ function recalcularGruposProv(){
   const claveNombre=f=>'N:'+(normProv(nombreProv(f))||nombreProv(f));
   (state.facturas||[]).forEach(f=>{
     const kn=claveNombre(f); find(kn);
+    // E-125 (Verónica 02/12/2026): 4 de GEANCAR y 2 de LIMPIEZAS HABANA se leyeron con el NIF de
+    // Montero, y por ese NIF salían juntos como «7760 GEANCAR». La ficha del maestro que la base
+    // ya le puso (proveedor_id) manda; el NIF solo une lo que no la tiene, y el de Montero nunca.
+    // Con ficha, su NIF solo une si es el de la ficha (o la ficha aún no tiene NIF): una lectura con el
+    // NIF de otro no la junta con ese otro, y el mismo proveedor leído con dos nombres sigue junto (E-009).
     const c=(nifProv(f)||'').toString().replace(/[^0-9]/g,'');
-    if(c.length>=7)une(kn,'F:'+c);   // 7+ cifras: un NIF, no un código suelto
+    const vale=c.length>=7&&c!=='48558803';   // 7+ cifras: un NIF, no un código suelto
+    if(f.proveedor_id){
+      une(kn,'P:'+f.proveedor_id);
+      const m=state.provPorId&&state.provPorId.get(f.proveedor_id);
+      const cm=String((m&&m.nif_cif)||'').replace(/[^0-9]/g,'');
+      if(vale&&(cm.length<7||cm===c))une('P:'+f.proveedor_id,'F:'+c);
+      return;
+    }
+    if(vale)une(kn,'F:'+c);
   });
   const grupo={}, nombres={};
   (state.facturas||[]).forEach(f=>{
@@ -1267,8 +1280,10 @@ function ordenCodigo(c){const n=parseInt(String(c||'').replace(/\D/g,''),10);ret
 function porCodigo(ca,cb,na,nb){const a=ordenCodigo(ca),b=ordenCodigo(cb);
   if(a!==b)return a===Infinity?1:b===Infinity?-1:a-b;return String(na||'').localeCompare(String(nb||''),'es');}
 // Lista de proveedores para los desplegables «Todos los proveedores»: «3767 BYG», por código.
-function listaProvs(ff){const cod={};ff.forEach(f=>{const k=claveProv(f);if(!cod[k])cod[k]=codigoProv(f);});
-  return Object.keys(cod).map(k=>({k,n:nombreCanonico(k),c:cod[k]})).sort((a,b)=>porCodigo(a.c,b.c,a.n,b.n));}
+// El código de un grupo es el que más repiten sus facturas, no el de la primera (E-125).
+function masRepetido(xs){const n={};let m=null;xs.forEach(x=>{if(!x)return;n[x]=(n[x]||0)+1;if(m===null||n[x]>n[m])m=x;});return m||'';}
+function listaProvs(ff){const cod={};ff.forEach(f=>{const k=claveProv(f);(cod[k]=cod[k]||[]).push(codigoProv(f));});
+  return Object.keys(cod).map(k=>({k,n:nombreCanonico(k),c:masRepetido(cod[k])})).sort((a,b)=>porCodigo(a.c,b.c,a.n,b.n));}
 const opcProv=p=>(p.c?p.c+' ':'')+p.n;
 // Buscador en «Todos los proveedores» (Verónica, 01/12/2026: «no aparece Geancar»). Cada línea
 // empieza por el código, así que teclear el nombre en el desplegable de Windows no llevaba a
@@ -2434,8 +2449,11 @@ function listaIncidencias(inc){
 /* ---------- PROVEEDORES ---------- */
 function statsProveedores(){
   const map={};
-  state.facturas.forEach(f=>{const k=claveProv(f);if(!map[k])map[k]={clave:k,nombre:nombreCanonico(k),nif:nifProv(f),cod:'',num:0,imp:0,conf:[],estados:{},facturas:[]};const p=map[k];if(!p.cod)p.cod=codigoProv(f);p.num++;p.imp+=+f.total_factura||0;if(f.confianza_extraccion!=null)p.conf.push(+f.confianza_extraccion);p.estados[f.estado]=(p.estados[f.estado]||0)+1;p.facturas.push(f);});
-  return Object.values(map).sort((a,b)=>b.imp-a.imp);
+  state.facturas.forEach(f=>{const k=claveProv(f);if(!map[k])map[k]={clave:k,nombre:nombreCanonico(k),nifs:[],cods:[],ult:0,num:0,imp:0,conf:[],estados:{},facturas:[]};const p=map[k];p.cods.push(codigoProv(f));
+    const ni=nifProv(f);if(ni&&String(ni).replace(/\D/g,'')!=='48558803')p.nifs.push(ni);
+    const tf=f.fecha_factura?new Date(f.fecha_factura).getTime():0;if(tf>p.ult)p.ult=tf;p.num++;p.imp+=+f.total_factura||0;if(f.confianza_extraccion!=null)p.conf.push(+f.confianza_extraccion);p.estados[f.estado]=(p.estados[f.estado]||0)+1;p.facturas.push(f);});
+  // Fecha de la última factura (Paqui, 02/12/2026): la mayor fecha de factura del proveedor.
+  return Object.values(map).map(p=>Object.assign(p,{cod:masRepetido(p.cods),nif:masRepetido(p.nifs)})).sort((a,b)=>b.imp-a.imp);
 }
 function viewProveedores(){
   if(state.provSel)return viewProveedorDetalle(state.provSel);
@@ -2449,13 +2467,14 @@ function viewProveedores(){
   const rows=provs.map(p=>{
     return `<tr data-prov="${esc(p.clave)}">
       <td><div class="prov-cell"><div class="prov-av">${initials(p.nombre)}</div><div><div class="cell-strong">${p.cod?`<b class="mono" style="margin-right:6px">${esc(p.cod)}</b>`:''}${esc(p.nombre)}</div>${p.nif?`<div class="mono" style="font-size:11px;color:var(--faint)">${esc(p.nif)}</div>`:''}</div></div></td>
+      <td class="r mono" style="white-space:nowrap">${p.ult?dt(new Date(p.ult).toISOString().slice(0,10)):'—'}</td>
       <td class="r cell-strong">${p.num}</td>
       <td class="r"><div style="display:flex;align-items:center;gap:10px;justify-content:flex-end"><div class="rank-bar" style="width:90px;margin:0"><div class="rank-fill" style="width:${Math.round(p.imp/maxImp*100)}%"></div></div><b>${eur(p.imp)}</b></div></td>
       <td class="r" style="color:var(--faint)">${svg('<polyline points="9 18 15 12 9 6"/>').replace('viewBox','width="15" height="15" viewBox')}</td>
     </tr>`;
   }).join('');
   return `<div class="card"><div class="card-h"><div class="card-t">${svg('<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/>')}Proveedores</div><span class="card-meta">${provs.length} activos · clic para ver detalle</span></div>
-  <div class="tbl-wrap"><table><thead><tr>${thP('prov','Proveedor')}${thP('num','Facturas',1)}${thP('imp','Importe total',1)}<th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  <div class="tbl-wrap"><table><thead><tr>${thP('prov','Proveedor')}${thP('ult','Fecha última fra.',1)}${thP('num','Facturas',1)}${thP('imp','Importe total',1)}<th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 function viewProveedorDetalle(clave){
   const p=statsProveedores().find(x=>x.clave===clave);

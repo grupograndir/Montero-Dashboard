@@ -641,7 +641,7 @@ async function cambiarClave(){
 }
 
 const state={selModo:false,selPago:new Set(),selArchivo:new Set(),selTruenas:new Set(),soloSinDescargar:false,view:'resumen',dias:0,desde:'',hasta:'',verEliminadas:false,facturas:[],incidencias:[],proveedoresBD:[],search:'',fProv:'',fEstado:'',fPago:[],fValida:'',provSel:null,quickFilter:'',filtros:[],sort:{k:'fecha',dir:-1},
-  apDesde:'',apHasta:'',pgDesde:'',pgHasta:'',pgProv:'',pgMin:'',pgMax:'',pgBuscar:'',pgDomic:false};
+  apDesde:'',apHasta:'',pgDesde:'',pgHasta:'',pgProv:'',pgMin:'',pgMax:'',pgBuscar:'',pgDomic:false,pgFechaPor:'pago'};
 const PEND=['ILEGIBLE','EN_REVISION','DUPLICADO_PENDIENTE','PENDIENTE_CRITERIO'];
 // Facturas que ya no requieren trabajo de revisión: dadas por buenas, exportadas
 // o ya asentadas en el AS400.
@@ -1639,7 +1639,7 @@ function updateNav(){
   $('#nav-inc').textContent=new Set(state.incidencias.filter(i=>i.estado==='ABIERTA').map(i=>i.factura_id)).size;
   const provs=new Set(state.facturas.map(claveProv));$('#nav-prov').textContent=provs.size;
   $('#nav-sueltos').textContent=state.sueltos===null?'?':state.sueltos.filter(d=>enPeriodo(d.fecha_recepcion,false)).length;
-  $('#nav-pagadas').textContent=conPagos().filter(f=>enPagadas(f)&&!f.eliminada&&enPeriodo(fechaPago(f))).length;
+  $('#nav-pagadas').textContent=conPagos().filter(f=>enPagadas(f)&&!f.eliminada&&enPeriodo(state.pgFechaPor==='factura'?f.fecha_factura:fechaPago(f))).length;
   $('#nav-aprobadas').textContent=conPagos().filter(f=>aprobadaPago(f)&&!f.eliminada&&enPeriodo(fechaAprobada(f))).length;
 }
 // Aprobada para pago a mano y todavía sin pagar. Al pagarla pasa a «Pagadas»; la
@@ -2372,7 +2372,10 @@ function bindAprobadas(){
 // Con los mismos filtros que el listado (Paqui, 14/10/2026): proveedor, importe,
 // fechas de pago y búsqueda. Las domiciliadas se paga solas: se pueden ver aquí.
 function viewPagadas(){
-  const todas=conPagos().filter(f=>!f.eliminada&&(enPagadas(f)||(state.pgDomic&&esDeGiro(f)))&&enPeriodo(fechaPago(f)));
+  // E-126 (Verónica 02/12/2026: «las pagadas de AUSA con fecha factura de octubre»): el Del/al de Pagadas
+  // miraba solo la fecha de PAGO, y lo de octubre pagado en noviembre no salía. Ahora se elige la fecha.
+  const porFactura=state.pgFechaPor==='factura';
+  const todas=conPagos().filter(f=>!f.eliminada&&(enPagadas(f)||(state.pgDomic&&esDeGiro(f)))&&enPeriodo(porFactura?f.fecha_factura:fechaPago(f)));
   const provs=listaProvs(todas);
   const q=String(state.pgBuscar||'').trim();
   const min=numES(state.pgMin), max=numES(state.pgMax);
@@ -2389,6 +2392,7 @@ function viewPagadas(){
     <input id="pg-buscar" placeholder="Nº factura, proveedor, CIF… (Intro)" value="${esc(state.pgBuscar)}" style="flex:1 1 13rem;min-width:11rem">
     <select class="sel" id="pg-prov" style="width:15rem"><option value="">Todos los proveedores</option>${provs.map(p=>`<option value="${esc(p.k)}" ${p.k===state.pgProv?'selected':''}>${esc(opcProv(p))}</option>`).join('')}</select>
     <input id="pg-min" inputmode="decimal" placeholder="Importe desde" value="${esc(state.pgMin)}" style="width:110px"><input id="pg-max" inputmode="decimal" placeholder="hasta" value="${esc(state.pgMax)}" style="width:90px">
+    <select class="sel" id="pg-fecha" title="Sobre qué fecha se aplica el Del / al"><option value="pago" ${porFactura?'':'selected'}>Por fecha de pago</option><option value="factura" ${porFactura?'selected':''}>Por fecha de factura</option></select>
     ${rangoHtml()}
     <label style="font-size:12.5px;display:flex;gap:6px;align-items:center;white-space:nowrap;margin-left:4px"><input type="checkbox" id="pg-domic" ${state.pgDomic?'checked':''}> Incluir domiciliadas</label></div></div>`;
   if(!ff.length)return filtros+`<div class="card"><div class="empty">${svg(ICN.check,'var(--green)')}<p style="color:var(--green)">${todas.length?'Ninguna pagada con estos filtros':'Sin facturas pagadas todavía'}</p><small>Cuando marques una factura como pagada, aparecerá aquí</small></div></div>`;
@@ -3290,7 +3294,7 @@ function bindContent(){
   document.querySelectorAll('#content [data-recuperar]').forEach(b=>b.onclick=()=>clasificarDoc(b.dataset.recuperar,'RESTAURAR',null,b));
   // Aprobadas y pagadas: filtros
   const ap=(id,k)=>{const el=$('#'+id);if(el)el.onchange=e=>{state[k]=e.target.value;render();};};
-  ap('pg-prov','pgProv');ap('pg-min','pgMin');ap('pg-max','pgMax');ap('pg-buscar','pgBuscar');
+  ap('pg-prov','pgProv');ap('pg-fecha','pgFechaPor');ap('pg-min','pgMin');ap('pg-max','pgMax');ap('pg-buscar','pgBuscar');
   const pgd=$('#pg-domic');if(pgd)pgd.onchange=e=>{state.pgDomic=e.target.checked;render();};
   const apx=$('#ap-excel');if(apx)apx.onclick=()=>excelAprobadas(aprobadasFiltradas(),state.desde,state.hasta);
   const fv=$('#f-valida');if(fv)fv.onchange=e=>{state.fValida=e.target.value;refreshTabla();};

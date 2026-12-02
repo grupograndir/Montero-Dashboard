@@ -2482,32 +2482,88 @@ function listaIncidencias(inc){
 /* ---------- PROVEEDORES ---------- */
 function statsProveedores(){
   const map={};
-  state.facturas.forEach(f=>{const k=claveProv(f);if(!map[k])map[k]={clave:k,nombre:nombreCanonico(k),nifs:[],cods:[],ult:0,num:0,imp:0,conf:[],estados:{},facturas:[]};const p=map[k];p.cods.push(codigoProv(f));
+  state.facturas.forEach(f=>{const k=claveProv(f);if(!map[k])map[k]={clave:k,nombre:nombreCanonico(k),nifs:[],cods:[],ult:0,ultF:null,num:0,imp:0,conf:[],estados:{},facturas:[]};const p=map[k];p.cods.push(codigoProv(f));
     const ni=nifProv(f);if(ni&&String(ni).replace(/\D/g,'')!=='48558803')p.nifs.push(ni);
-    const tf=f.fecha_factura?new Date(f.fecha_factura).getTime():0;if(tf>p.ult)p.ult=tf;p.num++;p.imp+=+f.total_factura||0;if(f.confianza_extraccion!=null)p.conf.push(+f.confianza_extraccion);p.estados[f.estado]=(p.estados[f.estado]||0)+1;p.facturas.push(f);});
-  // Fecha de la última factura (Paqui, 02/12/2026): la mayor fecha de factura del proveedor.
+    if(esCompra(f)){const tf=f.fecha_factura?new Date(f.fecha_factura).getTime():0;
+      if(tf&&(tf>p.ult||(tf===p.ult&&p.ultF&&String(f.fecha_recepcion||'')>String(p.ultF.fecha_recepcion||'')))){p.ult=tf;p.ultF=f;}}
+    p.num++;p.imp+=+f.total_factura||0;if(f.confianza_extraccion!=null)p.conf.push(+f.confianza_extraccion);p.estados[f.estado]=(p.estados[f.estado]||0)+1;p.facturas.push(f);});
+  // Última compra (Paqui, 02/12/2026) = la última FACTURA del proveedor: la mayor fecha de factura, sin copias ni
+  // rechazadas (las eliminadas ya no están en state.facturas). Vale el Del/al de la pantalla.
   return Object.values(map).map(p=>Object.assign(p,{cod:masRepetido(p.cods),nif:masRepetido(p.nifs)})).sort((a,b)=>b.imp-a.imp);
+}
+const esCompra=f=>!f.eliminada&&cuentaGasto(f);
+// Buscador de «Actividad proveedores»: un número que es el código de un proveedor → solo ese; texto → el
+// principio de las palabras del nombre (E-127: «ausa» no saca LAUSAN) o un trozo del NIF.
+function provCasa(p,q){
+  q=String(q||'').trim();if(!q)return true;
+  if(/^\d+$/.test(q)&&String(p.cod||'')===q)return true;
+  return empiezaPalabras(p.nombre,q)||(!!p.nif&&normBusca(p.nif).replace(/ /g,'').includes(normBusca(q).replace(/ /g,'')));
+}
+function provsVisibles(provs){
+  const q=state.pvBuscar||'',sel=state.pvSel||new Set();
+  // Un código exacto manda: «6220» es NADINE, no cualquiera cuyo NIF lleve 6220.
+  const exacto=/^\d+$/.test(q.trim())&&provs.some(p=>String(p.cod||'')===q.trim());
+  return provs.filter(p=>(state.pvSoloSel?sel.has(p.clave):true)&&(exacto?String(p.cod||'')===q.trim():provCasa(p,q)));
 }
 function viewProveedores(){
   if(state.provSel)return viewProveedorDetalle(state.provSel);
-  const provs=statsProveedores();
-  if(!provs.length)return`<div class="card"><div class="empty">${svg(ICN.inbox)}<p>Sin proveedores</p></div></div>`;
-  const maxImp=provs[0].imp||1;
+  const todos=statsProveedores();
+  if(!todos.length)return`<div class="card"><div class="empty">${svg(ICN.inbox)}<p>Sin proveedores</p></div></div>`;
+  const sel=state.pvSel||(state.pvSel=new Set());
+  const provs=provsVisibles(todos);
+  const maxImp=Math.max(1,...todos.map(p=>p.imp||0));
   const so=state.provSort||{k:'imp',dir:-1};
   if(so.k==='prov'){provs.sort((a,b)=>{const o=porCodigo(a.cod,b.cod,a.nombre,b.nombre);return !a.cod!==!b.cod?o:o*so.dir;});}
   else provs.sort((a,b)=>(a[so.k]-b[so.k])*so.dir);
   const thP=(k,l,r)=>`<th class="srt ${r?'r':''}" data-psort="${k}">${l}<span class="arr">${so.k===k?(so.dir>0?'▲':'▼'):''}</span></th>`;
   const rows=provs.map(p=>{
+    const u=p.ultF,ped=u?numeroPedido(u):'';
+    const ult=u?`<a href="#" data-ultid="${u.id}" title="Abrir esta factura" style="color:inherit;text-decoration:none"><div class="mono" style="white-space:nowrap"><b>${dt(u.fecha_factura)}</b></div><div style="font-size:11px;color:var(--faint);white-space:nowrap">Fra. ${esc(u.numero_factura||'(sin nº)')} · ${eur(u.total_factura)}${ped?` · Ped. ${esc(ped)}`:''}</div></a>`:'—';
     return `<tr data-prov="${esc(p.clave)}">
+      <td style="width:30px" class="sel-c"><input type="checkbox" data-pvsel="${esc(p.clave)}" ${sel.has(p.clave)?'checked':''} title="Marcar este proveedor"></td>
       <td><div class="prov-cell"><div class="prov-av">${initials(p.nombre)}</div><div><div class="cell-strong">${p.cod?`<b class="mono" style="margin-right:6px">${esc(p.cod)}</b>`:''}${esc(p.nombre)}</div>${p.nif?`<div class="mono" style="font-size:11px;color:var(--faint)">${esc(p.nif)}</div>`:''}</div></div></td>
-      <td class="r mono" style="white-space:nowrap">${p.ult?dt(new Date(p.ult).toISOString().slice(0,10)):'—'}</td>
+      <td class="r">${ult}</td>
       <td class="r cell-strong">${p.num}</td>
       <td class="r"><div style="display:flex;align-items:center;gap:10px;justify-content:flex-end"><div class="rank-bar" style="width:90px;margin:0"><div class="rank-fill" style="width:${Math.round(p.imp/maxImp*100)}%"></div></div><b>${eur(p.imp)}</b></div></td>
       <td class="r" style="color:var(--faint)">${svg('<polyline points="9 18 15 12 9 6"/>').replace('viewBox','width="15" height="15" viewBox')}</td>
     </tr>`;
   }).join('');
-  return `<div class="card"><div class="card-h"><div class="card-t">${svg('<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/>')}Proveedores</div><span class="card-meta">${provs.length} activos · clic para ver detalle</span></div>
-  <div class="tbl-wrap"><table><thead><tr>${thP('prov','Proveedor')}${thP('ult','Fecha última fra.',1)}${thP('num','Facturas',1)}${thP('imp','Importe total',1)}<th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  const nSel=sel.size;
+  const herramientas=`<div class="tbl-tools" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 16px">
+    <div class="search" style="flex:1;min-width:220px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><input id="pv-buscar" placeholder="Buscar proveedor por nombre, código o NIF…" value="${esc(state.pvBuscar||'')}"></div>
+    <button class="ico-btn" id="pv-solo" ${nSel||state.pvSoloSel?'':'disabled'} title="Dejar en pantalla solo los proveedores marcados">${state.pvSoloSel?'Ver todos':`Solo marcados (${nSel})`}</button>
+    ${nSel?`<button class="ico-btn" id="pv-limpiar" title="Quitar todas las marcas">Quitar marcas</button>`:''}
+    <button class="ico-btn" id="pv-excel" title="Descarga en Excel los proveedores que estés viendo, con su última compra"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Excel</button></div>`;
+  return `<div class="card"><div class="card-h"><div class="card-t">${svg('<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/>')}Proveedores</div><span class="card-meta">${provs.length===todos.length?`${todos.length} activos`:`${provs.length} de ${todos.length}`} · clic para ver detalle · la fecha abre la última factura</span></div>
+  ${herramientas}
+  <div class="tbl-wrap"><table><thead><tr><th></th>${thP('prov','Proveedor')}${thP('ult','Última compra',1)}${thP('num','Facturas',1)}${thP('imp','Importe total',1)}<th></th></tr></thead><tbody>${rows||`<tr><td colspan="6" class="empty" style="text-align:center;padding:24px;color:var(--faint)">Ningún proveedor con «${esc(state.pvBuscar||'')}»${state.pvSoloSel?' entre los marcados':''}</td></tr>`}</tbody></table></div></div>`;
+}
+// Excel de «Actividad proveedores» (Paqui, 02/12/2026): lo que haya en pantalla (buscador, marcados, Del/al).
+const CABECERA_ULTIMA_COMPRA=['Cod. Proveedor','Proveedor','NIF','Fecha última factura','Nº última factura','Importe última factura','Nº pedido','Nº facturas','Importe total'];
+function filaUltimaCompra(p){
+  const u=p.ultF,n=u?+u.total_factura:NaN;
+  return [p.cod||'',p.nombre||'',p.nif||'',u?serialExcel(fechaLocal(u.fecha_factura)):'',u?(u.numero_factura||''):'',
+          u&&u.total_factura!=null&&u.total_factura!==''&&isFinite(n)?Math.round(n*100)/100:'',u?numeroPedido(u):'',
+          p.num,Math.round((p.imp||0)*100)/100];
+}
+function exportUltimaCompra(){
+  const so=state.provSort||{k:'imp',dir:-1};
+  const provs=provsVisibles(statsProveedores());
+  if(so.k==='prov')provs.sort((a,b)=>{const o=porCodigo(a.cod,b.cod,a.nombre,b.nombre);return !a.cod!==!b.cod?o:o*so.dir;});
+  else provs.sort((a,b)=>(a[so.k]-b[so.k])*so.dir);
+  if(!provs.length){toast('No hay proveedores en pantalla para descargar','err');return;}
+  const filas=provs.map(filaUltimaCompra);
+  const ws=XLSX.utils.aoa_to_sheet([CABECERA_ULTIMA_COMPRA,...filas]);
+  for(let r=2;r<=filas.length+1;r++){
+    const d=ws['D'+r];if(d&&d.t==='n')d.z='dd/mm/yyyy';
+    ['F','I'].forEach(c=>{const x=ws[c+r];if(x&&x.t==='n')x.z='#,##0.00 "€"';});
+  }
+  ws['!cols']=[{wch:14},{wch:42},{wch:14},{wch:18},{wch:22},{wch:20},{wch:18},{wch:11},{wch:16}];
+  ws['!autofilter']={ref:`A1:I${filas.length+1}`};
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,'ULTIMA COMPRA');
+  XLSX.writeFile(wb,`ULTIMA COMPRA PROVEEDORES ${hoyISO()}.xlsx`);
+  toast(`Excel con ${provs.length} proveedor${provs.length!==1?'es':''}.`);
 }
 function viewProveedorDetalle(clave){
   const p=statsProveedores().find(x=>x.clave===clave);
@@ -3354,6 +3410,12 @@ function bindContent(){
   bindFiltros('f-chips',v=>{ponerFiltros(v);if(state.verEliminadas&&v.length){state.verEliminadas=false;loadAll();}else render();});
   const fel=$('#f-elim');if(fel)fel.onchange=()=>{state.verEliminadas=fel.checked;ponerFiltros([]);loadAll();};
   document.querySelectorAll('tbody tr[data-prov]').forEach(tr=>tr.onclick=()=>{state.provSel=tr.dataset.prov;render();});
+  document.querySelectorAll('[data-pvsel]').forEach(c=>{c.onclick=e=>e.stopPropagation();c.onchange=()=>{const S=state.pvSel||(state.pvSel=new Set());c.checked?S.add(c.dataset.pvsel):S.delete(c.dataset.pvsel);if(!S.size)state.pvSoloSel=false;render();};});
+  document.querySelectorAll('[data-ultid]').forEach(a=>a.onclick=e=>{e.preventDefault();e.stopPropagation();openDrawer(a.dataset.ultid);});
+  const pvb=$('#pv-buscar');if(pvb)pvb.oninput=e=>{state.pvBuscar=e.target.value;const pos=e.target.selectionStart;render();const n=$('#pv-buscar');if(n){n.focus();try{n.setSelectionRange(pos,pos);}catch(_){}}};
+  const pvs=$('#pv-solo');if(pvs)pvs.onclick=()=>{state.pvSoloSel=!state.pvSoloSel;render();};
+  const pvl=$('#pv-limpiar');if(pvl)pvl.onclick=()=>{state.pvSel=new Set();state.pvSoloSel=false;render();};
+  const pvx=$('#pv-excel');if(pvx)pvx.onclick=exportUltimaCompra;
   document.querySelectorAll('th[data-psort]').forEach(t=>t.onclick=()=>{const k=t.dataset.psort,o=state.provSort||{k:'imp',dir:-1};
     state.provSort=o.k===k?{k,dir:-o.dir}:{k,dir:k==='prov'?1:-1};render();});
   const back=$('#prov-back');if(back)back.onclick=()=>{state.provSel=null;render();};

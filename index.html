@@ -1303,7 +1303,8 @@ function buscadorProv(id){
   inp.value=texto();
   let vis=[],act=0;
   const pinta=()=>{const q=sinTildes(inp.value.trim());
-    vis=q&&q!==sinTildes(texto())?ops.filter(o=>!o.v||o.b.includes(q)):ops;
+    if(q&&q!==sinTildes(texto())){const ini=ops.filter(o=>o.v&&empiezaPalabras(o.t,q));   // E-127: «ausa» → AUSA, no LAUSAN
+      vis=[ops[0]].concat(ini.length?ini:ops.filter(o=>o.v&&o.b.includes(q)));}else vis=ops;
     if(act>=vis.length)act=0;
     lista.innerHTML=vis.length>1||!q?vis.map((o,i)=>`<div data-i="${i}" style="padding:6px 12px;cursor:pointer;white-space:nowrap;${i===act?'background:#e8f0fe;':''}${o.v===s.value?'font-weight:700;':''}">${esc(o.t)}</div>`).join('')
       :'<div style="padding:6px 12px;color:var(--muted)">Ningún proveedor con eso</div>';
@@ -2127,8 +2128,30 @@ function esCodigoProv(q){
   if(_codigosProv.de!==state.facturas){_codigosProv={de:state.facturas,set:new Set(state.facturas.map(f=>String(codigoProv(f)||'').trim()).filter(Boolean))};}
   return _codigosProv.set.has(q);
 }
+// E-127 (Verónica 02/12/2026): «ausa» sacaba LAUSAN, porque «ausa» va dentro de L-AUSA-N. Si lo escrito
+// es el principio de las palabras del nombre de algún proveedor («ausa» → AUSA; «sum ind dayca» →
+// SUMINISTROS INDUSTRIALES DAYCA), en los nombres solo vale así; el nº de factura, el CIF y lo demás,
+// como siempre (un trozo en cualquier sitio). Si no es el principio de ningún nombre, como antes.
+function empiezaPalabras(texto,consulta){
+  const q=normBusca(consulta).split(' ').filter(Boolean);if(!q.length)return true;
+  const t=normBusca(texto).split(' ').filter(Boolean);let i=0;
+  for(const w of q){while(i<t.length&&!t[i].startsWith(w))i++;if(i>=t.length)return false;i++;}
+  return true;
+}
+const nombresBusqueda=f=>textosBusqueda(f).slice(1,6);
+let _inicioNombre={de:null,q:null,si:false};
+function esInicioDeNombre(q){
+  const ff=conPagos();
+  if(_inicioNombre.de!==ff.length+'|'+state.facturas.length||_inicioNombre.q!==q){
+    _inicioNombre={de:ff.length+'|'+state.facturas.length,q,si:ff.some(f=>nombresBusqueda(f).some(v=>empiezaPalabras(v,q)))};}
+  return _inicioNombre.si;
+}
 function casaBusqueda(f,q){
   if(esCodigoProv(q))return String(codigoProv(f)||'').trim()===String(q).trim();
+  if(/[a-z]/i.test(String(q||''))&&esInicioDeNombre(q)){
+    const t=textosBusqueda(f);
+    return t.slice(1,6).some(v=>empiezaPalabras(v,q))||[t[0]].concat(t.slice(6)).some(v=>coincide(v,q));
+  }
   return textosBusqueda(f).some(v=>coincide(v,q));}
 // Lo mismo para las facturas que no están cargadas (eliminadas, otros periodos)
 function casaLigera(l,q){
@@ -2375,8 +2398,11 @@ function viewPagadas(){
   // E-126 (Verónica 02/12/2026: «las pagadas de AUSA con fecha factura de octubre»): el Del/al de Pagadas
   // miraba solo la fecha de PAGO, y lo de octubre pagado en noviembre no salía. Ahora se elige la fecha.
   const porFactura=state.pgFechaPor==='factura';
-  const todas=conPagos().filter(f=>!f.eliminada&&(enPagadas(f)||(state.pgDomic&&esDeGiro(f)))&&enPeriodo(porFactura?f.fecha_factura:fechaPago(f)));
-  const provs=listaProvs(todas);
+  const pagadasTodas=conPagos().filter(f=>!f.eliminada&&(enPagadas(f)||(state.pgDomic&&esDeGiro(f))));
+  const todas=pagadasTodas.filter(f=>enPeriodo(porFactura?f.fecha_factura:fechaPago(f)));
+  // E-127: el desplegable lleva todos los proveedores con pagadas, no solo los pagados en el periodo
+  // (AUSA, facturas de octubre pagadas el 24/11, no salía con octubre «por fecha de pago»).
+  const provs=listaProvs(pagadasTodas);
   const q=String(state.pgBuscar||'').trim();
   const min=numES(state.pgMin), max=numES(state.pgMax);
   const ff=todas.filter(f=>{
@@ -2395,7 +2421,10 @@ function viewPagadas(){
     <select class="sel" id="pg-fecha" title="Sobre qué fecha se aplica el Del / al"><option value="pago" ${porFactura?'':'selected'}>Por fecha de pago</option><option value="factura" ${porFactura?'selected':''}>Por fecha de factura</option></select>
     ${rangoHtml()}
     <label style="font-size:12.5px;display:flex;gap:6px;align-items:center;white-space:nowrap;margin-left:4px"><input type="checkbox" id="pg-domic" ${state.pgDomic?'checked':''}> Incluir domiciliadas</label></div></div>`;
-  if(!ff.length)return filtros+`<div class="card"><div class="empty">${svg(ICN.check,'var(--green)')}<p style="color:var(--green)">${todas.length?'Ninguna pagada con estos filtros':'Sin facturas pagadas todavía'}</p><small>Cuando marques una factura como pagada, aparecerá aquí</small></div></div>`;
+  // Si con la otra fecha sí saldrían, se dice (E-127).
+  const conOtra=!ff.length&&(state.desde||state.hasta)?pagadasTodas.filter(f=>enPeriodo(porFactura?fechaPago(f):f.fecha_factura)&&(!state.pgProv||claveProv(f)===state.pgProv)&&(!q||casaBusqueda(f,q))).length:0;
+  const pista=conOtra?`<small style="display:block;margin-top:6px;color:var(--ink-2)">Con <b>${porFactura?'«Por fecha de pago»':'«Por fecha de factura»'}</b> salen ${conOtra}.</small>`:'<small>Cuando marques una factura como pagada, aparecerá aquí</small>';
+  if(!ff.length)return filtros+`<div class="card"><div class="empty">${svg(ICN.check,'var(--green)')}<p style="color:var(--green)">${todas.length||pagadasTodas.length?'Ninguna pagada con estos filtros':'Sin facturas pagadas todavía'}</p>${pista}</div></div>`;
   return filtros+`<div class="kpis" style="grid-template-columns:repeat(2,1fr)">
     <div class="kpi"><div class="kpi-top"><div class="kpi-ic blue">${svg(ICN.card)}</div></div><div class="kpi-val">${ff.length}</div><div class="kpi-lbl">Facturas pagadas</div></div>
     <div class="kpi"><div class="kpi-top"><div class="kpi-ic green">${svg(ICN.euro)}</div></div><div class="kpi-val">${eurS(total)}</div><div class="kpi-lbl">Total pagado</div></div>

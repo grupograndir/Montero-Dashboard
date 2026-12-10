@@ -449,6 +449,20 @@ details.raw pre{background:#0f172a;color:#cbd5e1;padding:14px;border-radius:10px
 .obs-editor:focus{border-color:var(--red)}
 .obs-editor:empty:before{content:attr(data-ph);color:var(--muted)}
 .obs-editor ul,.obs-editor ol{margin:4px 0;padding-left:22px}
+.anot-ov{position:fixed;inset:0;z-index:9999;background:#525659;display:flex;flex-direction:column}
+.anot-barra{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:8px 12px;background:#fff;border-bottom:1px solid #ddd;font-size:13px}
+.anot-barra button{height:32px;padding:0 11px;border:1px solid #ddd;border-radius:7px;background:#fff;color:#222;font:inherit;cursor:pointer}
+.anot-barra button.on{border-color:var(--red);background:#fdecec;color:var(--red);font-weight:600}
+.anot-barra .anot-color{width:26px;min-width:26px;height:26px;padding:0;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #bbb}
+.anot-barra .anot-color.on{box-shadow:0 0 0 2px var(--red)}
+.anot-barra .sep{width:1px;height:22px;background:#ddd;margin:0 4px}
+.anot-barra .anot-guardar{background:var(--red);color:#fff;border-color:var(--red);font-weight:600}
+.anot-estado{color:#666;margin-left:6px}
+.anot-hojas{flex:1;overflow:auto;padding:20px 24px;display:flex;flex-direction:column;align-items:center;gap:16px}
+.anot-hoja{position:relative;flex:none;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.anot-hoja canvas{position:absolute;inset:0;width:100%;height:100%}
+.anot-capa{cursor:crosshair;touch-action:none}
+.anot-nota{position:absolute;z-index:2;min-width:180px;min-height:44px;padding:3px 5px;border:1px dashed #999;background:#fffde7;font:13px Helvetica,Arial,sans-serif;resize:both}
 </style>
 </head>
 <body>
@@ -1022,8 +1036,9 @@ async function urlFirmada(docUrl,segundos,descargarComo){
   // Con nombre, el navegador lo DESCARGA (un archivo normal, que Acrobat deja firmar) en vez de abrirlo.
   return descargarComo?`${full}${full.includes('?')?'&':'?'}download=${encodeURIComponent(descargarComo)}`:full;
 }
-async function openPdf(docUrl){
+async function openPdf(docUrl,original){
   if(!docUrl)return;
+  if(!original)docUrl=urlVista(docUrl);
   // Abrir la pestaña YA, dentro del gesto de clic, para que el navegador no la
   // bloquee como popup (la URL firmada se pide después con await).
   const win=window.open('about:blank','_blank');
@@ -1066,7 +1081,7 @@ async function openPdfsJuntos(docs){
     const salida=await PDFLib.PDFDocument.create();
     let unidos=0;
     for(const d of docs){
-      const u=d&&d.u?d.u:d, rango=d&&d.p?d.p:null;
+      const u=urlVista(d&&d.u?d.u:d), rango=d&&d.p?d.p:null;
       try{
         const r=await fetch(await urlFirmada(u));
         if(!r.ok)continue;
@@ -1140,6 +1155,7 @@ async function loadAll(){
   }catch(e){
     if(e instanceof SesionCaducada){clearSession();showLogin();return;}
     console.error(e);setConn(false,e.message);state.facturas=[];}
+  await cargarAnotados();   // PDF anotados (migración 034): al abrir un documento se enseña su versión anotada
   // Aprobar para pago solo Manuel y Paqui (migración 026): la lista vive en la base,
   // que además rechaza la aprobación de cualquier otro usuario.
   try{state.puedeAprobar=(await rpc('puede_aprobar_pago'))===true;}catch(e){state.puedeAprobar=false;}
@@ -2622,6 +2638,7 @@ async function openDrawer(id){
   const j=f.json_extraccion_ia||{};
   const prov=j?.proveedor||j?.datos_extraidos?.proveedor||{};
   const docUrl=pdfDe(f);
+  let puestosAnot=new Set();   // cada PDF lleva una vez sus botones de anotar
   const avisoElim=f.eliminada?`<div class="dr-sec" style="border-left:4px solid var(--rd);background:var(--rd-s)"><div class="dr-sec-t">Factura quitada del listado</div><div style="font-size:13px;color:var(--ink-2)">${f.motivo_eliminacion?esc(f.motivo_eliminacion)+' · ':''}${f.eliminada_en?dtL(f.eliminada_en):''}</div><button class="act-btn ok" data-restaurar="${f.id}" style="margin-top:10px">Recuperar factura</button></div>`:'';
   const esPend=PEND.includes(f.estado);
   const rev=j?._revision;
@@ -2916,11 +2933,15 @@ async function openDrawer(id){
               :(sinFirmar?'Es el albarán que emite el proveedor, sin firma ni sello: no prueba que Montero recibiera la mercancía'
                        :(!tieneAlb&&albCitados.length?`La factura lo cita (${esc(albCitados.join(', '))}) pero el documento no está`:'')))}`}
         ${transporte.map(a=>doc('Transporte',`${esc(a.nombre||'')} — acredita el envío, no la mercancía`,true,'')).join('')}
-        ${adj.length&&!f.eliminada?`<div style="margin-top:12px"><div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px">PAPELES PUESTOS CON ESTA FACTURA</div>
+        ${(adj.length||docUrl)&&!f.eliminada?`<div style="margin-top:12px"><div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px">PAPELES PUESTOS CON ESTA FACTURA</div>
+          ${docUrl?`<div class="pag-sep"><span class="bdg" style="margin:0">${esAbono?'Abono':'Factura'}</span>
+            <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">nº ${esc(f.numero_factura||'—')}</span>
+            <button class="btn-s" data-pdf="${esc(docUrl)}">Abrir</button>${botonesAnotar(docUrl)}</div>`:''}
+          ${(puestosAnot=new Set(docUrl?[docUrl]:[]),'')}
           ${adj.map(x=>{const np=x.tipo==='PEDIDO'?pedidosDeAdjunto(x):[];const pg=x.paginas&&x.paginas.desde?x.paginas:null;
             return `<div class="pag-sep"><span class="bdg" style="margin:0">${esc((({ALBARAN:'Albarán',PEDIDO:'Pedido',TRANSPORTE:'Transporte'})[x.tipo]||'Otro')+(np.length?' '+np.join(', '):''))}</span>
             <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc([x.como,x.de].filter(Boolean).join(' · '))}">${esc((x.nombre||'(sin nombre)')+(pg?` · hoja ${pg.desde}${pg.hasta&&pg.hasta!==pg.desde?'-'+pg.hasta:''}`:'')+(x.de?` · ${x.de}`:''))}</span>
-            ${x.url?(pg?`<button class="btn-s" data-juntar="${esc(JSON.stringify([{u:x.url,p:pg}]))}">Abrir</button>`:`<button class="btn-s" data-pdf="${esc(x.url)}">Abrir</button>`):''}
+            ${x.url?(pg?`<button class="btn-s" data-juntar="${esc(JSON.stringify([{u:x.url,p:pg}]))}">Abrir</button>`:`<button class="btn-s" data-pdf="${esc(x.url)}">Abrir</button>`):''}${x.url&&!puestosAnot.has(x.url)?(puestosAnot.add(x.url),botonesAnotar(x.url)):''}
             ${x.documento_id?`<button class="btn-s rojo" data-quitar-doc="${esc(x.documento_id)}" title="No es de esta factura: se quita y vuelve a «Sin asignar»">Quitar de esta factura</button>`:''}</div>`;}).join('')}
           <div style="font-size:11.5px;color:var(--muted);margin-top:4px">Si un papel no es de esta factura, «Quitar de esta factura» lo devuelve a «Sin asignar» para ponerlo con la suya.</div></div>`:''}
         ${(!esAbono&&(!tienePed||!tieneAlb))?`<div style="margin-top:10px;font-size:12.5px;color:var(--muted);line-height:1.5">Sin ${!tienePed&&!tieneAlb?'pedido ni albarán':(!tienePed?'el pedido':'el albarán')} no se puede comprobar que lo facturado sea lo que Montero pidió y recibió, así que la factura no se da por validada.</div>`:''}
@@ -2928,6 +2949,7 @@ async function openDrawer(id){
       </div>`;})()}`;
   $('#dr-body').scrollTop=0;
   bindObservaciones();
+  bindAnotar($('#dr-body'),()=>openDrawer(id));
   document.querySelectorAll('#dr-body [data-act]').forEach(b=>b.onclick=()=>resolverFactura(b.dataset.id,b.dataset.act));
   document.querySelectorAll('#dr-body [data-del]').forEach(b=>b.onclick=()=>eliminarFactura(b.dataset.del));
   document.querySelectorAll('#dr-body [data-despagada]').forEach(b=>b.onclick=()=>deshacerPagada(b.dataset.despagada));
@@ -4279,6 +4301,203 @@ function badgesSenales(f){
 }
 
 /* ---------- llamadas a la base ---------- */
+// ── PDF anotados (Verónica, 10/12/2026; migración 034) ─────────────────────────
+// «Anotar» abre el PDF aquí mismo: resaltar, subrayar, rodear, lápiz y notas de texto. Al guardar,
+// las marcas quedan DENTRO de un PDF nuevo (`anotados/…` del mismo bucket) y la tabla
+// documentos_anotados apunta cuál es. El ORIGINAL no se toca nunca (lo leyó el sistema y es el que
+// va al registro de IVA y al AS400): al abrir se enseña la anotada, con «Ver original». Cada
+// guardado es otro archivo; «Quitar anotaciones» vuelve a enseñar el original (los archivos quedan).
+function rutaDoc(url){
+  const m=String(url||'').match(/\/object\/(?:public\/|authenticated\/|sign\/)?([^/]+)\/([^?]+)/);
+  return m?{bucket:m[1],ruta:decodeURIComponent(m[2])}:null;
+}
+function anotacionDe(url){
+  const r=rutaDoc(url);if(!r||!state.anotados)return null;
+  return state.anotados.get(r.bucket+'/'+r.ruta)||null;
+}
+// La URL que se ENSEÑA: la anotada si la hay. Solo para ver; descargas y registro usan el original.
+function urlVista(url){
+  const a=anotacionDe(url);
+  return a?`${SB_URL}/storage/v1/object/${a.bucket}/${a.ruta_anotada}`:url;
+}
+async function cargarAnotados(){
+  try{
+    const filas=await api('documentos_anotados?select=bucket,ruta_original,ruta_anotada,versiones,anotado_por,anotado_en&limit=10000');
+    state.anotados=new Map(filas.map(a=>[a.bucket+'/'+a.ruta_original,a]));
+  }catch(e){console.error(e);if(!state.anotados)state.anotados=new Map();}
+}
+function botonesAnotar(url){
+  const r=rutaDoc(url);if(!r||r.bucket!=='facturas'||/^anotados\//.test(r.ruta))return '';
+  const a=anotacionDe(url);
+  return `<button class="btn-s" data-anotar="${esc(url)}" title="Subrayar, resaltar o escribir encima; se guarda con el documento (el original se conserva)">✎ Anotar</button>`+
+    (a?`<span class="bdg" style="margin:0;background:#fff59d;color:#5d4600" title="Anotado por ${esc(a.anotado_por||'')} el ${esc(dtL(a.anotado_en))}${a.versiones>1?` · ${a.versiones} veces`:''}">anotado</span>`+
+       `<button class="btn-s" data-ver-original="${esc(url)}" title="El documento tal como llegó, sin anotaciones">Ver original</button>`+
+       `<button class="btn-s rojo" data-quitar-anot="${esc(url)}" title="Vuelve a enseñarse el original (la versión anotada no se borra)">Quitar anotaciones</button>`:'');
+}
+function bindAnotar(raiz,alCambiar){
+  raiz.querySelectorAll('[data-anotar]').forEach(b=>b.onclick=()=>abrirAnotador(b.dataset.anotar,alCambiar));
+  raiz.querySelectorAll('[data-ver-original]').forEach(b=>b.onclick=()=>openPdf(b.dataset.verOriginal,true));
+  raiz.querySelectorAll('[data-quitar-anot]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('¿Quitar las anotaciones de este documento?\n\nSe volverá a ver el original. La versión anotada no se borra: la puede recuperar soporte.'))return;
+    const r=rutaDoc(b.dataset.quitarAnot);
+    try{await rpc('quitar_anotacion_pdf',{p_bucket:r.bucket,p_original:r.ruta});await cargarAnotados();toast('Anotaciones quitadas');alCambiar&&alCambiar();}
+    catch(e){toast('No se pudo: '+e.message,'err');}
+  });
+}
+const ANOT_COLORES={amarillo:[1,0.92,0.23],rojo:[0.83,0.13,0.13],azul:[0.08,0.4,0.75],verde:[0.18,0.55,0.2],negro:[0.1,0.1,0.1]};
+const ANOT_HERR=[['resaltar','▮ Resaltar','Arrastra sobre el texto para marcarlo como con un fluorescente'],
+  ['subrayar','U̲ Subrayar','Arrastra de izquierda a derecha debajo del texto'],['rodear','▢ Rodear','Arrastra para enmarcar una zona'],
+  ['lapiz','✎ Lápiz','Dibuja a mano alzada'],['texto','T Nota','Pulsa donde quieras escribir una nota']];
+async function abrirAnotador(url,alCambiar){
+  const orig=rutaDoc(url);if(!orig)return;
+  if(typeof PDFLib==='undefined'){toast('Falta la librería de PDF — recarga la página','err');return;}
+  const ov=document.createElement('div');ov.className='anot-ov';
+  ov.innerHTML=`<div class="anot-barra">
+      ${ANOT_HERR.map(([k,l,t])=>`<button type="button" data-herr="${k}" title="${t}">${l}</button>`).join('')}
+      <span class="sep"></span>
+      ${Object.entries(ANOT_COLORES).map(([k,c])=>`<button type="button" class="anot-color" data-color="${k}" title="${k}" style="background:rgb(${c.map(v=>Math.round(v*255)).join(',')})"></button>`).join('')}
+      <span class="sep"></span>
+      <button type="button" data-anot="deshacer" title="Quita la última marca (Ctrl+Z)">↶ Deshacer</button>
+      <span class="anot-estado">Cargando el documento…</span>
+      <span style="margin-left:auto;display:flex;gap:8px"><button type="button" data-anot="cancelar">Cancelar</button>
+      <button type="button" data-anot="guardar" class="anot-guardar">Guardar</button></span>
+    </div><div class="anot-hojas"></div>`;
+  document.body.appendChild(ov);
+  const estado=t=>{const e=ov.querySelector('.anot-estado');if(e)e.textContent=t;};
+  const marcas=[];let herr='resaltar',color='amarillo',cambios=false;
+  const elegir=()=>{ov.querySelectorAll('[data-herr]').forEach(b=>b.classList.toggle('on',b.dataset.herr===herr));
+    ov.querySelectorAll('[data-color]').forEach(b=>b.classList.toggle('on',b.dataset.color===color));};
+  ov.querySelectorAll('[data-herr]').forEach(b=>b.onclick=()=>{herr=b.dataset.herr;
+    if(herr==='resaltar'&&color!=='amarillo'&&color!=='verde'&&color!=='azul')color='amarillo';
+    if(herr!=='resaltar'&&color==='amarillo')color='rojo';elegir();});
+  ov.querySelectorAll('[data-color]').forEach(b=>b.onclick=()=>{color=b.dataset.color;elegir();});
+  elegir();
+  const cerrar=()=>{document.removeEventListener('keydown',tecla);ov.remove();};
+  const tecla=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();deshacer();}
+    if(e.key==='Escape'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName))ov.querySelector('[data-anot=cancelar]').click();};
+  document.addEventListener('keydown',tecla);
+  ov.querySelector('[data-anot=cancelar]').onclick=()=>{if(cambios&&!confirm('¿Salir sin guardar las anotaciones?'))return;cerrar();};
+  let paginas=[];
+  const pinta=pg=>{const c=pg.capa.getContext('2d');c.clearRect(0,0,pg.capa.width,pg.capa.height);
+    marcas.filter(m=>m.pag===pg.n).forEach(m=>dibujaMarca(c,m,pg.escala));};
+  const deshacer=()=>{const m=marcas.pop();if(!m)return;const pg=paginas.find(p=>p.n===m.pag);if(pg)pinta(pg);cambios=marcas.length>0;};
+  ov.querySelector('[data-anot=deshacer]').onclick=deshacer;
+  let base;
+  try{
+    const a=anotacionDe(url);
+    const ver=a?`${SB_URL}/storage/v1/object/${a.bucket}/${a.ruta_anotada}`:url;
+    base=await (await fetch(await urlFirmada(ver))).arrayBuffer();
+    let doc=null;
+    try{doc=await PDFLib.PDFDocument.load(base);}
+    catch(e){if(!/encrypt/i.test(String(e&&e.message||e)))throw e;}
+    if(!doc){ // protegido por el proveedor (BYG, Valgeport): se rehace con imágenes de sus hojas
+      base=(await recortarPdf(base,n=>Array.from({length:n},(_,i)=>i+1))).bytes;
+      estado('Documento protegido por el proveedor: se guardará como imagen');
+    }
+    const pdfjs=await cargarPdfJs();
+    const pdf=await pdfjs.getDocument({data:new Uint8Array(base).slice()}).promise;
+    const zona=ov.querySelector('.anot-hojas');
+    const ancho=Math.max(300,zona.clientWidth-48);
+    for(let n=1;n<=pdf.numPages;n++){
+      const p=await pdf.getPage(n);const vp1=p.getViewport({scale:1});
+      const escala=Math.min(1.8,ancho/vp1.width);const vp=p.getViewport({scale:escala});
+      const caja=document.createElement('div');caja.className='anot-hoja';caja.style.width=vp.width+'px';caja.style.height=vp.height+'px';
+      const cv=document.createElement('canvas');cv.width=vp.width;cv.height=vp.height;
+      const capa=document.createElement('canvas');capa.width=vp.width;capa.height=vp.height;capa.className='anot-capa';
+      caja.append(cv,capa);zona.appendChild(caja);
+      await p.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise;
+      const pg={n,vp,escala,capa};paginas.push(pg);engancharCapa(pg);
+    }
+    if(!/protegido/.test(ov.querySelector('.anot-estado').textContent))estado(`${pdf.numPages} hoja${pdf.numPages>1?'s':''}`);
+  }catch(e){console.error(e);toast('No se pudo abrir el documento: '+e.message,'err');cerrar();return;}
+  function engancharCapa(pg){
+    const c=pg.capa;let actual=null;
+    const punto=e=>{const r=c.getBoundingClientRect();return [(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height];};
+    c.addEventListener('pointerdown',e=>{
+      e.preventDefault();const [x,y]=punto(e);
+      // Con una nota abierta, pulsar en la hoja la cierra (no abre otra).
+      const abierta=ov.querySelector('.anot-nota');if(abierta){abierta.blur();return;}
+      if(herr==='texto'){c.addEventListener('pointerup',()=>notaTexto(pg,x,y),{once:true});return;}
+      actual={pag:pg.n,tipo:herr,color,p:[[x/pg.escala,y/pg.escala]]};c.setPointerCapture(e.pointerId);
+    });
+    c.addEventListener('pointermove',e=>{if(!actual)return;const [x,y]=punto(e),q=[x/pg.escala,y/pg.escala];
+      if(actual.tipo==='lapiz'){const u=actual.p[actual.p.length-1];if(Math.hypot(q[0]-u[0],q[1]-u[1])>1.2)actual.p.push(q);}
+      else actual.p[1]=q;
+      pinta(pg);dibujaMarca(c.getContext('2d'),actual,pg.escala);});
+    const fin=()=>{if(!actual)return;const m=actual;actual=null;
+      const dx=m.p.length>1?Math.abs(m.p[1][0]-m.p[0][0]):0,dy=m.p.length>1?Math.abs(m.p[1][1]-m.p[0][1]):0;
+      const vale=m.p.length>1&&(m.tipo==='lapiz'||(m.tipo==='subrayar'?dx>3:(dx>3&&dy>3)));
+      if(vale){marcas.push(m);cambios=true;}
+      pinta(pg);};
+    c.addEventListener('pointerup',fin);c.addEventListener('pointercancel',fin);
+  }
+  function notaTexto(pg,x,y){
+    const caja=pg.capa.parentNode;const ta=document.createElement('textarea');ta.className='anot-nota';
+    ta.style.left=(x/pg.capa.width*100)+'%';ta.style.top=(y/pg.capa.height*100)+'%';
+    ta.style.color=`rgb(${ANOT_COLORES[color].map(v=>Math.round(v*255)).join(',')})`;
+    ta.placeholder='Escribe la nota y pulsa fuera';caja.appendChild(ta);ta.focus();requestAnimationFrame(()=>ta.focus());
+    const col=color;
+    ta.addEventListener('pointerdown',e=>e.stopPropagation());
+    ta.addEventListener('blur',()=>{const t=ta.value.replace(/\s+$/,'');ta.remove();
+      if(t){marcas.push({pag:pg.n,tipo:'texto',color:col,p:[[x/pg.escala,y/pg.escala]],texto:t});cambios=true;pinta(pg);}});
+  }
+  ov.querySelector('[data-anot=guardar]').onclick=async ev=>{
+    const abierta=ov.querySelector('.anot-nota');if(abierta)abierta.blur();
+    if(!marcas.length){toast('No has hecho ninguna marca','warn');return;}
+    const btn=ev.currentTarget;btn.disabled=true;estado('Guardando…');
+    try{
+      const bytes=await pdfConMarcas(base,marcas,paginas);
+      const limpio=orig.ruta.replace(/\.pdf$/i,'').replace(/[^0-9A-Za-z._-]+/g,'_').replace(/\.{2,}/g,'_').slice(0,120);
+      const ruta=`anotados/${limpio}_${Date.now()}.pdf`;
+      const tok=getToken()||SB_ANON;
+      const up=await fetch(`${SB_URL}/storage/v1/object/${orig.bucket}/${ruta}`,{method:'POST',
+        headers:{apikey:SB_ANON,Authorization:`Bearer ${tok}`,'Content-Type':'application/pdf'},body:bytes});
+      if(!up.ok)throw new Error((await up.text()).slice(0,120));
+      await rpc('guardar_anotacion_pdf',{p_bucket:orig.bucket,p_original:orig.ruta,p_anotada:ruta});
+      await cargarAnotados();cerrar();toast('Anotaciones guardadas en el documento');alCambiar&&alCambiar();
+    }catch(e){console.error(e);btn.disabled=false;estado('');toast('No se pudo guardar: '+e.message,'err');}
+  };
+}
+function dibujaMarca(c,m,esc){
+  const [r,g,b]=ANOT_COLORES[m.color]||ANOT_COLORES.rojo, rgb=`rgb(${Math.round(r*255)},${Math.round(g*255)},${Math.round(b*255)})`;
+  const P=m.p.map(([x,y])=>[x*esc,y*esc]);c.save();
+  if(m.tipo==='resaltar'&&P[1]){c.globalAlpha=0.35;c.globalCompositeOperation='multiply';c.fillStyle=rgb;
+    c.fillRect(Math.min(P[0][0],P[1][0]),Math.min(P[0][1],P[1][1]),Math.abs(P[1][0]-P[0][0]),Math.abs(P[1][1]-P[0][1]));}
+  else if(m.tipo==='subrayar'&&P[1]){c.strokeStyle=rgb;c.lineWidth=2*esc;c.beginPath();c.moveTo(P[0][0],P[0][1]);c.lineTo(P[1][0],P[0][1]);c.stroke();}
+  else if(m.tipo==='rodear'&&P[1]){c.strokeStyle=rgb;c.lineWidth=1.8*esc;c.strokeRect(Math.min(P[0][0],P[1][0]),Math.min(P[0][1],P[1][1]),Math.abs(P[1][0]-P[0][0]),Math.abs(P[1][1]-P[0][1]));}
+  else if(m.tipo==='lapiz'){c.strokeStyle=rgb;c.lineWidth=1.8*esc;c.lineJoin=c.lineCap='round';c.beginPath();P.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.stroke();}
+  else if(m.tipo==='texto'){const t=11*esc,lin=m.texto.split('\n');c.font=`${t}px Helvetica, Arial, sans-serif`;
+    const w=Math.max(...lin.map(l=>c.measureText(l).width));c.fillStyle='rgba(255,253,231,0.9)';c.fillRect(P[0][0]-2*esc,P[0][1]-2*esc,w+4*esc,lin.length*t*1.25+4*esc);
+    c.fillStyle=rgb;c.textBaseline='alphabetic';lin.forEach((l,i)=>c.fillText(l,P[0][0],P[0][1]+t*(i+1)*1.25-t*0.25));}
+  c.restore();
+}
+// Las marcas se escriben en las hojas del PDF (no como comentarios aparte): así se ven en cualquier
+// visor y al imprimir. Las coordenadas de pantalla pasan a las del PDF con convertToPdfPoint de pdf.js,
+// que tiene en cuenta el giro y el origen de cada hoja.
+async function pdfConMarcas(base,marcas,paginas){
+  const doc=await PDFLib.PDFDocument.load(base);
+  const font=await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+  const hojas=doc.getPages();
+  const seguro=t=>[...t].map(ch=>{if(ch==='\n')return ch;try{font.encodeText(ch);return ch;}catch(_){return '?';}}).join('');
+  for(const m of marcas){
+    const pg=paginas.find(p=>p.n===m.pag),hoja=hojas[m.pag-1];if(!pg||!hoja)continue;
+    const a=pg.escala,pt=([x,y])=>{const [px,py]=pg.vp.convertToPdfPoint(x*a,y*a);return {x:px,y:py};};
+    const col=PDFLib.rgb(...(ANOT_COLORES[m.color]||ANOT_COLORES.rojo));
+    const caja=(p0,p1)=>{const A=pt(p0),B=pt(p1);return {x:Math.min(A.x,B.x),y:Math.min(A.y,B.y),width:Math.abs(B.x-A.x),height:Math.abs(B.y-A.y)};};
+    if(m.tipo==='resaltar')hoja.drawRectangle({...caja(m.p[0],m.p[1]),color:col,opacity:0.35,blendMode:PDFLib.BlendMode.Multiply});
+    else if(m.tipo==='rodear')hoja.drawRectangle({...caja(m.p[0],m.p[1]),borderColor:col,borderWidth:1.8});
+    else if(m.tipo==='subrayar')hoja.drawLine({start:pt(m.p[0]),end:pt([m.p[1][0],m.p[0][1]]),thickness:2,color:col});
+    else if(m.tipo==='lapiz')for(let i=1;i<m.p.length;i++)hoja.drawLine({start:pt(m.p[i-1]),end:pt(m.p[i]),thickness:1.8,color:col,lineCap:PDFLib.LineCapStyle.Round});
+    else if(m.tipo==='texto'){
+      const t=11,lin=seguro(m.texto).split('\n'),w=Math.max(...lin.map(l=>font.widthOfTextAtSize(l,t)));
+      const [x0,y0]=m.p[0];
+      hoja.drawRectangle({...caja([x0-2,y0-2],[x0+w+2,y0+lin.length*t*1.25+2]),color:PDFLib.rgb(1,0.99,0.906),opacity:0.9});
+      const giro=hoja.getRotation().angle||0;
+      lin.forEach((l,i)=>hoja.drawText(l,{...pt([x0,y0+t*(i+1)*1.25-t*0.25]),size:t,font,color:col,rotate:PDFLib.degrees(giro)}));
+    }
+  }
+  return await doc.save();
+}
 async function rpc(fn,args){
   const tok=getToken()||SB_ANON;
   const r=await fetch(`${SB_URL}/rest/v1/rpc/${fn}`,{method:'POST',

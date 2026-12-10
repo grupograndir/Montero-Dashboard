@@ -438,6 +438,17 @@ details.raw pre{background:#0f172a;color:#cbd5e1;padding:14px;border-radius:10px
   .kpis{grid-template-columns:1fr}
   .period{display:none}
 }
+.obs-barra{display:flex;flex-wrap:wrap;gap:3px;align-items:center;padding:5px;border:1px solid var(--line);border-bottom:none;border-radius:9px 9px 0 0;background:var(--bg,#f6f6f6)}
+.obs-barra button,.obs-barra select{min-width:28px;height:28px;padding:0 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--ink);font-family:inherit;font-size:13px;cursor:pointer}
+.obs-barra button:hover,.obs-barra select:hover{background:var(--card);border-color:var(--line)}
+.obs-barra .sep{width:1px;height:20px;background:var(--line);margin:0 3px}
+.obs-barra label{display:inline-flex;align-items:center;gap:3px;height:28px;padding:0 5px;border-radius:6px;cursor:pointer;font-size:13px}
+.obs-barra label:hover{background:var(--card)}
+.obs-barra input[type=color]{width:20px;height:20px;padding:0;border:none;background:none;cursor:pointer}
+.obs-editor{min-height:70px;max-height:320px;overflow:auto;padding:9px 11px;border:1px solid var(--line);border-radius:0 0 9px 9px;font-size:13px;line-height:1.5;color:var(--ink);background:var(--card);outline:none;white-space:pre-wrap;word-break:break-word}
+.obs-editor:focus{border-color:var(--red)}
+.obs-editor:empty:before{content:attr(data-ph);color:var(--muted)}
+.obs-editor ul,.obs-editor ol{margin:4px 0;padding-left:22px}
 </style>
 </head>
 <body>
@@ -2662,8 +2673,9 @@ async function openDrawer(id){
         Para apuntar por qué se queda pendiente, qué hay que consultar con el proveedor,
         o por qué se ha dado por buena a mano. Lo escrito aquí se conserva con la factura.
       </div>
-      <textarea id="inp-observaciones" rows="3" placeholder="Ej.: pendiente de que el proveedor mande el albarán firmado"
-        style="width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:9px;font-size:13px;font-family:inherit;resize:vertical;color:var(--ink);background:var(--card);box-sizing:border-box">${esc(f.notas_resolucion||'')}</textarea>
+      ${barraObservaciones()}
+      <div id="inp-observaciones" class="obs-editor" contenteditable="true" spellcheck="true"
+        data-ph="Ej.: pendiente de que el proveedor mande el albarán firmado">${htmlObservaciones(f)}</div>
       <div style="display:flex;align-items:center;gap:10px;margin-top:9px">
         <button onclick="guardarObservaciones('${f.id}')" style="padding:7px 16px;background:var(--red);color:#fff;border:none;border-radius:8px;font-size:13px;font-family:inherit;cursor:pointer;font-weight:600">Guardar</button>
         <span id="obs-estado" style="font-size:12.5px;color:var(--muted)"></span>
@@ -2915,6 +2927,7 @@ async function openDrawer(id){
         <details class="raw"><summary>Ver datos extraídos (JSON)</summary><pre>${esc(JSON.stringify(f.json_extraccion_ia,null,2))}</pre></details>
       </div>`;})()}`;
   $('#dr-body').scrollTop=0;
+  bindObservaciones();
   document.querySelectorAll('#dr-body [data-act]').forEach(b=>b.onclick=()=>resolverFactura(b.dataset.id,b.dataset.act));
   document.querySelectorAll('#dr-body [data-del]').forEach(b=>b.onclick=()=>eliminarFactura(b.dataset.del));
   document.querySelectorAll('#dr-body [data-despagada]').forEach(b=>b.onclick=()=>deshacerPagada(b.dataset.despagada));
@@ -3152,21 +3165,127 @@ async function deshacerPagada(id){
 // pues hay que revisar con el proveedor, ¿se podría poner el concepto observaciones
 // y yo apunto el porqué se queda pendiente?". Se guarda en notas_resolucion, que ya
 // existía en la ficha y no usaba nadie.
+// Observaciones con formato (Verónica, 10/12/2026: «poner negrita o subrayar parte del texto»).
+// notas_resolucion sigue siendo el TEXTO (lo leen el listado, los scripts y quien escribe por
+// SQL); el formato va aparte en json_extraccion_ia._observaciones_formato = {html, texto}.
+// Solo se pinta el formato si su texto es el mismo que notas_resolucion: si un script cambió
+// la nota, manda la nota. El HTML se limpia al guardar y al pintar (lista cerrada de etiquetas
+// y estilos): lo escribe una persona y lo ven otras.
+const OBS_TAGS=new Set(['B','STRONG','I','EM','U','S','STRIKE','SPAN','FONT','BR','DIV','P','UL','OL','LI','MARK','SUB','SUP']);
+const OBS_COLOR=/^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*(,\s*[\d.]+\s*)?\)|[a-z]{3,20})$/i;
+function limpiarHtmlObs(html){
+  const t=document.createElement('template');t.innerHTML=String(html||'');
+  const limpiar=nodo=>{
+    [...nodo.childNodes].forEach(n=>{
+      if(n.nodeType===3)return;
+      if(n.nodeType!==1){n.remove();return;}
+      limpiar(n);
+      if(!OBS_TAGS.has(n.tagName)){
+        if(/^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|TEMPLATE|SVG|MATH|IMG|VIDEO|AUDIO|LINK|META)$/.test(n.tagName)){n.remove();return;}
+        n.replaceWith(...n.childNodes);return;
+      }
+      const st=n.style||{};
+      const keep={};
+      ['color','background-color','font-size','font-weight','font-style','text-decoration','text-decoration-line'].forEach(k=>{
+        const v=(st.getPropertyValue?st.getPropertyValue(k):'').trim();if(!v)return;
+        if((k==='color'||k==='background-color')&&!OBS_COLOR.test(v))return;
+        if(k==='font-size'&&!/^(x-small|small|medium|large|x-large|xx-large|[\d.]{1,4}(px|em|rem|%))$/.test(v))return;
+        if(k==='font-weight'&&!/^(bold|normal|[1-9]00)$/.test(v))return;
+        if(k==='font-style'&&!/^(italic|normal)$/.test(v))return;
+        if(/^text-decoration/.test(k)&&!/^(underline|line-through|none|underline line-through|line-through underline)$/.test(v))return;
+        keep[k]=v;
+      });
+      const color=n.tagName==='FONT'?(n.getAttribute('color')||''):'';
+      const tam={'1':'x-small','2':'small','3':'medium','4':'large','5':'x-large','6':'xx-large','7':'xx-large'}[n.tagName==='FONT'?(n.getAttribute('size')||'').trim():''];
+      if(tam&&!keep['font-size'])keep['font-size']=tam;
+      [...n.attributes].forEach(a=>n.removeAttribute(a.name));
+      if(n.tagName==='FONT'){ // execCommand sin CSS deja <font>: se pasa a <span>
+        const sp=document.createElement('span');if(color&&OBS_COLOR.test(color))keep.color=color;
+        sp.append(...n.childNodes);n.replaceWith(sp);n=sp;
+      }
+      const css=Object.entries(keep).map(([k,v])=>`${k}:${v}`).join(';');
+      if(css)n.setAttribute('style',css);
+    });
+  };
+  limpiar(t.content);
+  return t.innerHTML;
+}
+function textoDeHtmlObs(html){
+  const d=document.createElement('div');d.innerHTML=limpiarHtmlObs(html);
+  d.querySelectorAll('br').forEach(b=>b.replaceWith('\n'));
+  d.querySelectorAll('div,p,li').forEach(b=>{b.prepend(b.tagName==='LI'?'• ':'');b.append('\n');});
+  return d.textContent.replace(/\u00a0/g,' ').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
+}
+function htmlObservaciones(f){
+  const txt=f.notas_resolucion||'';
+  const fm=(f.json_extraccion_ia||{})._observaciones_formato;
+  if(fm&&fm.html&&(fm.texto||'')===txt)return limpiarHtmlObs(fm.html);
+  return esc(txt).replace(/\n/g,'<br>');
+}
+function barraObservaciones(){
+  const b=(cmd,lbl,tit,val)=>`<button type="button" data-obs="${cmd}"${val?` data-val="${val}"`:''} title="${tit}">${lbl}</button>`;
+  return `<div class="obs-barra" id="obs-barra">
+    ${b('bold','<b>N</b>','Negrita (Ctrl+B)')}${b('italic','<i>K</i>','Cursiva (Ctrl+I)')}${b('underline','<u>S</u>','Subrayado (Ctrl+U)')}${b('strikeThrough','<s>abc</s>','Tachado')}
+    <span class="sep"></span>
+    <label title="Color de la letra"><span style="font-weight:700;border-bottom:3px solid #c0392b">A</span><input type="color" data-obs-color="foreColor" value="#c0392b"></label>
+    <label title="Resaltar (marcador)"><span style="background:#fff176;padding:0 3px">ab</span><input type="color" data-obs-color="hiliteColor" value="#fff176"></label>
+    <select data-obs-size title="Tamaño de la letra"><option value="">Tamaño</option><option value="2">Pequeño</option><option value="3">Normal</option><option value="5">Grande</option><option value="6">Muy grande</option></select>
+    <span class="sep"></span>
+    ${b('insertUnorderedList','• Lista','Lista con viñetas')}${b('insertOrderedList','1. Lista','Lista numerada')}
+    <span class="sep"></span>
+    ${b('undo','↶','Deshacer (Ctrl+Z)')}${b('redo','↷','Rehacer')}${b('removeFormat','Quitar formato','Quitar el formato de lo seleccionado')}
+  </div>`;
+}
+function bindObservaciones(){
+  const ed=$('#inp-observaciones'),bar=$('#obs-barra');if(!ed||!bar)return;
+  let rango=null;
+  const guardaRango=()=>{const s=getSelection();if(s.rangeCount&&ed.contains(s.anchorNode))rango=s.getRangeAt(0).cloneRange();};
+  const vuelve=()=>{ed.focus();if(rango){const s=getSelection();s.removeAllRanges();s.addRange(rango);}};
+  ['keyup','mouseup','input'].forEach(e=>ed.addEventListener(e,guardaRango));
+  if(window._obsSel)document.removeEventListener('selectionchange',window._obsSel);
+  window._obsSel=guardaRango;document.addEventListener('selectionchange',guardaRango);
+  const hacer=(cmd,val)=>{vuelve();try{document.execCommand('styleWithCSS',false,cmd!=='fontSize');}catch(_){}
+    document.execCommand(cmd,false,val);guardaRango();const a=$('#obs-estado');if(a)a.textContent='sin guardar';};
+  bar.querySelectorAll('button[data-obs]').forEach(x=>{x.addEventListener('mousedown',e=>e.preventDefault());x.onclick=()=>hacer(x.dataset.obs,x.dataset.val);});
+  bar.querySelectorAll('input[data-obs-color]').forEach(x=>{x.addEventListener('input',()=>hacer(x.dataset.obsColor,x.value));});
+  const sz=bar.querySelector('select[data-obs-size]');if(sz)sz.onchange=()=>{if(sz.value)hacer('fontSize',sz.value);sz.value='';};
+  ed.addEventListener('input',()=>{const a=$('#obs-estado');if(a)a.textContent='sin guardar';});
+  // Lo pegado (de Word, de un correo…) entra limpio: conserva negritas y colores, nada más.
+  ed.addEventListener('paste',e=>{
+    const cd=e.clipboardData;if(!cd)return;e.preventDefault();
+    const h=cd.getData('text/html');
+    if(h)document.execCommand('insertHTML',false,limpiarHtmlObs(h.replace(/<!--[\s\S]*?-->/g,'')));
+    else document.execCommand('insertText',false,cd.getData('text/plain'));
+  });
+}
 async function guardarObservaciones(id){
   const caja=$('#inp-observaciones'); if(!caja)return;
-  const txt=caja.value.trim();
+  const html=limpiarHtmlObs(caja.innerHTML);
+  const txt=textoDeHtmlObs(html);
   const aviso=$('#obs-estado'); if(aviso)aviso.textContent='guardando…';
   const tok=getToken()||SB_ANON;
+  const f0=facturaLocal(id);
+  const iaAntes=(f0||{}).json_extraccion_ia;
+  let ia=iaAntes;
+  if(iaAntes){
+    ia=Object.assign({},iaAntes);
+    // Sin formato (solo texto) no se guarda copia: basta con notas_resolucion.
+    if(txt&&html!==esc(txt).replace(/\n/g,'<br>'))ia._observaciones_formato={html,texto:txt};
+    else delete ia._observaciones_formato;
+  }
+  const cuerpo={notas_resolucion:txt||null};
+  if(iaAntes&&JSON.stringify(ia._observaciones_formato)!==JSON.stringify(iaAntes._observaciones_formato))
+    cuerpo.json_extraccion_ia=await iaFresca(id,ia);
   const r=await fetch(`${SB_URL}/rest/v1/facturas_procesadas?id=eq.${id}`,{method:'PATCH',
     headers:{apikey:SB_ANON,Authorization:`Bearer ${tok}`,'Content-Type':'application/json',Prefer:'return=representation'},
-    body:JSON.stringify({notas_resolucion:txt||null})});
+    body:JSON.stringify(cuerpo)});
   const data=await r.json().catch(()=>[]);
   if(!r.ok||!Array.isArray(data)||!data.length){
     if(aviso)aviso.textContent='';
     toast('No se pudo guardar — vuelve a iniciar sesión','err');return;
   }
   const f=facturaLocal(id);
-  if(f)f.notas_resolucion=txt||null;
+  if(f){f.notas_resolucion=txt||null;if(data[0].json_extraccion_ia)f.json_extraccion_ia=data[0].json_extraccion_ia;}
   if(aviso)aviso.textContent=txt?'guardado':'observaciones borradas';
   refreshTabla();
 }

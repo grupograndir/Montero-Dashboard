@@ -390,6 +390,10 @@ details.raw pre{background:#0f172a;color:#cbd5e1;padding:14px;border-radius:10px
 .act-btn.ok{background:var(--green);color:#fff}
 .act-btn.ok:hover{background:#0c8049}
 .act-btn.no{background:#fff;color:var(--rd);border:1px solid var(--rd)}
+.act-btn.acsv{background:var(--rd);color:#fff;border:1px solid var(--rd)}
+.act-btn.acsv:hover{filter:brightness(.92)}
+.bdg.acsv{background:var(--rd);color:#fff;margin-right:5px}
+.bdg.csv{background:#fde2e2;color:var(--rd);border:1px solid var(--rd);margin-right:5px}
 .act-btn.no:hover{background:var(--rd);color:#fff}
 .act-btn.cont{background:#fff;color:var(--green);border:1px solid var(--green)}
 .act-btn.cont:hover{background:var(--green);color:#fff}
@@ -507,6 +511,8 @@ details.raw pre{background:#0f172a;color:#cbd5e1;padding:14px;border-radius:10px
       <button class="nav-item" data-view="aprobadas" title="Facturas aprobadas a mano para pago, pendientes de pagar"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><span>Aprobadas</span><span class="ct" id="nav-aprobadas">0</span></button>
       <button class="nav-item" data-view="pagadas" title="Facturas marcadas como pagadas manualmente por Montero"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg><span>Pagadas</span><span class="ct" id="nav-pagadas">0</span></button>
       <div class="nav-lbl">Contabilidad</div>
+      <button class="nav-item" data-view="acsv" title="Facturas sin validar que se mandan a contabilizar en el AS400 (las marca una persona). No se pagan hasta validarlas"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h8M8 14h4"/></svg><span>A contabilizar sin validar</span><span class="ct" id="nav-acsv">0</span></button>
+      <button class="nav-item" data-view="csv" title="Facturas sin validar que ya están en el registro de IVA del AS400. No se pagan hasta validarlas: al validarlas pasan a contabilizadas"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h8M8 14h4"/></svg><span>Contabilizadas sin validar</span><span class="ct" id="nav-csv">0</span></button>
       <button class="nav-item" data-view="registro" title="Registro de IVA soportado del AS400: contabiliza solas las facturas que casan"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h8M8 14h4"/></svg><span>Registro IVA</span></button>
     </nav>
     <div class="side-foot">
@@ -1662,7 +1668,9 @@ function deriveIncidencias(ff){
 }
 function setConn(ok,msg){$('#conn-dot').className='dot'+(ok?'':' off');$('#conn-txt').textContent=ok?'Conectado':'Sin conexión';}
 function updateNav(){
-  $('#nav-fac').textContent=state.facturas.filter(f=>!enPagadas(f)&&!aprobadaPago(f)).length;
+  $('#nav-fac').textContent=state.facturas.filter(f=>!enPagadas(f)&&!aprobadaPago(f)&&!marcaSinValidar(f)).length;
+  $('#nav-acsv').textContent=state.facturas.filter(enACSV).length;
+  $('#nav-csv').textContent=state.facturas.filter(enCSV).length;
   // el contador refleja FACTURAS afectadas, no incidencias sueltas (coherente con la vista agrupada)
   $('#nav-inc').textContent=new Set(state.incidencias.filter(i=>i.estado==='ABIERTA').map(i=>i.factura_id)).size;
   const provs=new Set(state.facturas.map(claveProv));$('#nav-prov').textContent=provs.size;
@@ -1695,6 +1703,7 @@ function barraSeleccion(){
   return `<div id="sel-barra" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 12px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--blue-s);font-size:12.5px">
     <span style="flex:1;min-width:220px"><b id="sel-n">0 seleccionadas</b> · <span id="sel-total">0,00 €</span> — marca las casillas de la izquierda y pulsa el botón.</span>
     <button class="btn-s ok" id="sel-pagar" disabled>Marcar como pagadas</button>
+    ${state.view==='facturas'?'<button class="btn-s" id="sel-acsv" disabled style="background:var(--rd);color:#fff;border-color:var(--rd)" title="Las marcadas que están pendientes de validar pasan a «A contabilizar sin validar»">A contabilizar sin validar</button>':''}
     <button class="btn-s" id="sel-cancelar">Cancelar</button></div>`;
 }
 function bindSeleccion(){
@@ -1706,7 +1715,8 @@ function bindSeleccion(){
     const tot=m.reduce((t,c)=>t+(+(facturaLocal(c.dataset.selpago)||{}).total_factura||0),0);
     const n=$('#sel-n');if(n)n.textContent=`${m.length} seleccionada${m.length===1?'':'s'}`;
     const t=$('#sel-total');if(t)t.textContent=eur(tot);
-    const pb=$('#sel-pagar');if(pb)pb.disabled=!m.length;
+    const pb=$('#sel-pagar');if(pb){const k=m.filter(c=>puedePasarAPagada(facturaLocal(c.dataset.selpago)||{})).length;pb.disabled=!k;pb.textContent=`Marcar como pagadas${m.length?` (${k})`:''}`;}
+    const sv=$('#sel-acsv');if(sv){const k=m.filter(c=>puedeACSV(facturaLocal(c.dataset.selpago)||{})).length;sv.disabled=!k;sv.textContent=`A contabilizar sin validar${m.length?` (${k})`:''}`;}
     const all=$('#selpago-todas');if(all){const c=cs();all.checked=c.length>0&&c.every(x=>x.checked);}};
   document.querySelectorAll('.sel-c').forEach(td=>td.onclick=e=>e.stopPropagation());
   cs().forEach(c=>c.onchange=()=>{c.checked?state.selPago.add(c.dataset.selpago):state.selPago.delete(c.dataset.selpago);pinta();});
@@ -1714,6 +1724,7 @@ function bindSeleccion(){
   if(all)all.onchange=()=>{cs().forEach(c=>{c.checked=all.checked;all.checked?state.selPago.add(c.dataset.selpago):state.selPago.delete(c.dataset.selpago);});pinta();};
   const ca=$('#sel-cancelar');if(ca)ca.onclick=()=>{state.selModo=false;state.selPago=new Set();render();};
   const pb=$('#sel-pagar');if(pb)pb.onclick=()=>pasarAPagadas(pb,cs().filter(c=>c.checked).map(c=>c.dataset.selpago));
+  const sv=$('#sel-acsv');if(sv)sv.onclick=()=>marcarSinValidar(cs().filter(c=>c.checked).map(c=>c.dataset.selpago),true,sv);
   pinta();
 }
 async function pasarAPagadas(btn,ids){
@@ -1739,9 +1750,46 @@ function aprobadaPago(f){return !!(f.json_extraccion_ia?._aprobada_pago&&!f.json
 // sigue en el listado («Pagada · sin contabilizar») hasta que se contabilice.
 function enPagadas(f){return !!f.json_extraccion_ia?._pago&&f.estado==='CONTABILIZADA';}
 function pagadaSinContab(f){return !!f.json_extraccion_ia?._pago&&f.estado!=='CONTABILIZADA';}
+// «A contabilizar sin validar» y «Contabilizadas sin validar» (Verónica, 11/12/2026; migración 035). No son estados:
+// la factura sigue en revisión y el sistema sigue mirando sus papeles. Una persona la marca (_contabilizar_sin_validar);
+// al volver el registro de IVA del AS400 la base le pone _registro_iva y _contabilizada_sin_validar. Al validarla pasa
+// a CONTABILIZADA normal (trigger) y ya puede ir a pagos. Mientras, ni Excel del AS400, ni «Para pago», ni aprobar/pagar.
+const ESTADOS_ACSV=['EN_REVISION','ILEGIBLE','PENDIENTE_CRITERIO','RECIBIDA'];
+function marcaSinValidar(f){const ia=f.json_extraccion_ia||{};return !!ia._contabilizar_sin_validar&&!f.eliminada&&!['VALIDADA','CONTABILIZADA'].includes(f.estado);}
+function enACSV(f){return marcaSinValidar(f)&&!(f.json_extraccion_ia||{})._contabilizada_sin_validar;}
+function enCSV(f){return marcaSinValidar(f)&&!!(f.json_extraccion_ia||{})._contabilizada_sin_validar;}
+function puedeACSV(f){const ia=f.json_extraccion_ia||{};return !ia._contabilizar_sin_validar&&!f.eliminada&&!f.es_duplicado&&!ia._pago&&ESTADOS_ACSV.includes(f.estado);}
+function badgeSinValidar(f){
+  if(enCSV(f)){const r=(f.json_extraccion_ia||{})._registro_iva||{};
+    return `<span class="bdg csv" title="Contabilizada en el AS400 sin validar${r.numero_registro?' · nº registro '+esc(r.numero_registro):''}. No se paga hasta validarla">Contab. sin validar</span>`;}
+  if(enACSV(f)){const m=(f.json_extraccion_ia||{})._contabilizar_sin_validar||{};
+    return `<span class="bdg acsv" title="Marcada${m.por?' por '+esc(m.por):''}${m.fecha?' el '+dt(m.fecha):''} para contabilizar sin validar">A contab. sin validar</span>`;}
+  return '';
+}
+async function marcarSinValidar(ids,poner,btn){
+  const ff=ids.map(facturaLocal).filter(f=>f&&(poner?puedeACSV(f):enACSV(f)));
+  if(!ff.length){toast(poner?'Ninguna de esas facturas se puede mandar a «A contabilizar sin validar» (solo las pendientes de validar)':'No hay nada que quitar','err');return;}
+  const total=ff.reduce((t,f)=>t+(+f.total_factura||0),0);
+  if(!confirm(poner
+    ?`¿Mandar ${ff.length} factura${ff.length>1?'s':''} (${eur(total)}) a «A contabilizar sin validar»?\n\nSe contabilizan en el AS400 sin estar validadas. No van al Excel del AS400 ni al de pagos, y no se pueden aprobar ni pagar hasta validarlas.`
+    :`¿Quitar ${ff.length>1?ff.length+' facturas':'la factura '+(ff[0].numero_factura||'')} de «A contabilizar sin validar»?\n\nVuelve${ff.length>1?'n':''} al listado de Facturas.`))return;
+  if(btn)btn.disabled=true;
+  const quien=(_session?.user?.email||'Panel'),ahora=new Date().toISOString(),fallos=[];let n=0;
+  for(const f of ff){
+    if(btn)btn.textContent=`Guardando ${n+fallos.length+1}/${ff.length}…`;
+    try{const ia=Object.assign({},f.json_extraccion_ia||{});
+      if(poner)ia._contabilizar_sin_validar={fecha:ahora,por:quien};else delete ia._contabilizar_sin_validar;
+      await guardarIA(f.id,ia,f.json_extraccion_ia);n++;}
+    catch(e){console.error(e);fallos.push(f.numero_factura||'?');}
+  }
+  state.selPago=new Set();state.selModo=false;closeDrawer();
+  await loadAll();
+  if(fallos.length)alert(`${n} guardada${n===1?'':'s'}.\n\nNo se han podido guardar ${fallos.length}: ${fallos.join(', ')}`);
+  else toast(poner?`${n} factura${n===1?'':'s'} en «A contabilizar sin validar»`:'Quitada de «A contabilizar sin validar»');
+}
 
 /* ---------- router ---------- */
-const TITLES={resumen:['Resumen','Vista general de la facturación'],facturas:['Facturas','Listado completo de facturas procesadas'],incidencias:['Incidencias','Validaciones, avisos y bloqueos detectados'],proveedores:['Actividad proveedores','Actividad y ranking de proveedores'],sueltos:['Sin asignar','Documentos que han llegado y no están puestos con ninguna factura'],pagadas:['Facturas Pagadas','Facturas abonadas manualmente por Montero'],aprobadas:['Aprobadas para pago','Facturas aprobadas a mano, pendientes de pagar'],registro:['Registro IVA soportado','Lo que ya está contabilizado en el AS400'],excel:['Proveedores','El Excel de proveedores homologados, editable']};
+const TITLES={acsv:['A contabilizar sin validar','Sin validar, para contabilizar en el AS400'],csv:['Contabilizadas sin validar','En el registro de IVA, pendientes de validar'],resumen:['Resumen','Vista general de la facturación'],facturas:['Facturas','Listado completo de facturas procesadas'],incidencias:['Incidencias','Validaciones, avisos y bloqueos detectados'],proveedores:['Actividad proveedores','Actividad y ranking de proveedores'],sueltos:['Sin asignar','Documentos que han llegado y no están puestos con ninguna factura'],pagadas:['Facturas Pagadas','Facturas abonadas manualmente por Montero'],aprobadas:['Aprobadas para pago','Facturas aprobadas a mano, pendientes de pagar'],registro:['Registro IVA soportado','Lo que ya está contabilizado en el AS400'],excel:['Proveedores','El Excel de proveedores homologados, editable']};
 function setView(v){
   if(state.view==='excel'&&v!=='excel'&&state.excelSucio&&!confirm('Hay cambios del Excel de proveedores sin guardar. ¿Salir sin guardarlos?'))return;
   if(v==='excel'&&state.view!=='excel'&&!state.excelSucio)state.excel=null;
@@ -1755,7 +1803,7 @@ function setView(v){
 function render(){
   const c=$('#content');
   if(state.view==='resumen')c.innerHTML=barraFechas()+viewResumen();
-  else if(state.view==='facturas')c.innerHTML=viewFacturas();
+  else if(state.view==='facturas'||state.view==='acsv'||state.view==='csv')c.innerHTML=viewFacturas();
   else if(state.view==='incidencias')c.innerHTML=barraFechas()+viewIncidencias();
   else if(state.view==='proveedores')c.innerHTML=barraFechas()+viewProveedores();
   else if(state.view==='sueltos')c.innerHTML=barraFechas()+viewSueltos();
@@ -2005,7 +2053,7 @@ function colaTrabajo(ff){
       <td class="mono">${dt(f.fecha_factura)}</td>
       <td class="mono" style="color:var(--muted)">${dt(f.fecha_recepcion||f.creado_en)}</td>
       <td class="r cell-strong">${eur(f.total_factura)}</td>
-      <td>${etiquetaTruenas(f)}${badgePago(f)}<span class="bdg s-${f.estado}">${esc(estadoLbl(f.estado))}</span>${(()=>{const m=validadaAMano(f);return m?`<span class="bdg" style="background:var(--amber);color:#fff;margin-left:5px" title="La validó una persona aunque faltaba respaldo">a mano · ${m}</span>`:'';})()}${f.notas_resolucion?`<span title="${esc(f.notas_resolucion)}" style="margin-left:5px;cursor:help;color:var(--amber)">✎</span>`:''}${esDeGiro(f)?'<span class="bdg domic" title="Se paga sola (giro o recibo domiciliado): solo hay que contabilizarla, NO pagarla otra vez">DOMICILIADA · YA PAGADA</span>':''}${badgesSenales(f)}</td>
+      <td>${etiquetaTruenas(f)}${badgePago(f)}${badgeSinValidar(f)}<span class="bdg s-${f.estado}">${esc(estadoLbl(f.estado))}</span>${(()=>{const m=validadaAMano(f);return m?`<span class="bdg" style="background:var(--amber);color:#fff;margin-left:5px" title="La validó una persona aunque faltaba respaldo">a mano · ${m}</span>`:'';})()}${f.notas_resolucion?`<span title="${esc(f.notas_resolucion)}" style="margin-left:5px;cursor:help;color:var(--amber)">✎</span>`:''}${esDeGiro(f)?'<span class="bdg domic" title="Se paga sola (giro o recibo domiciliado): solo hay que contabilizarla, NO pagarla otra vez">DOMICILIADA · YA PAGADA</span>':''}${badgesSenales(f)}</td>
       <td><button type="button" data-leer-motivo="${f.id}" title="${esc(motivoDe(f.id))}" style="background:none;border:0;padding:0;color:var(--red);text-decoration:underline;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap">Leer motivo</button></td>
     </tr>`).join('');
   return`<div class="tbl-wrap"><table><thead><tr><th>Proveedor</th><th>Nº Factura</th><th>Fecha fra.</th><th>Cargada</th><th class="r">Total</th><th>Estado</th><th>Motivo</th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -2078,7 +2126,8 @@ function filtradas(){
   // En «Contabilizadas» salen todas, también las pagadas y aprobadas: es la lista
   // de lo que se archiva con el registro de IVA (22/10/2026).
   const sel=state.filtros||[];
-  let ff=sel.includes('contabilizadas')?conPagos():state.facturas.filter(f=>!enPagadas(f)&&!aprobadaPago(f));
+  let ff=state.view==='acsv'?state.facturas.filter(enACSV):state.view==='csv'?state.facturas.filter(enCSV)
+    :sel.includes('contabilizadas')?conPagos():state.facturas.filter(f=>!enPagadas(f)&&!aprobadaPago(f)&&!marcaSinValidar(f));
   if(modoArchivo()&&state.soloSinDescargar)ff=ff.filter(f=>!(f.json_extraccion_ia||{})._descargada_registro);
   return porVariosFiltros(aplicarFiltros(ff,{chip:'',conDuplicados:sel.includes('duplicados'),valida:state.fValida,prov:state.fProv,
     estado:state.fEstado,pago:state.fPago,search:state.search,sort:state.sort}),sel);
@@ -2096,7 +2145,11 @@ function viewFacturas(){
   // ya no se enseñan aquí: Rubén, 04/11/2026, «no quiero que le salgan a los usuarios de Montero;
   // que los tenga en cuenta el sistema y los vaya arreglando él mismo». Siguen en
   // configuracion.salud_sistema y en logs/PROBLEMAS.txt para soporte.
+  const esFac=state.view==='facturas';
+  const avisoSV=state.view==='acsv'?`<div class="rev-note" style="border-color:var(--rd);margin:0 0 12px">Facturas <b>sin validar</b> marcadas para contabilizarlas en el AS400. <b>No van al Excel del AS400 ni al de pagos</b> y no se pueden aprobar ni pagar. Cuando vuelvan en el Excel del registro de IVA pasan solas a «Contabilizadas sin validar». Si se validan antes, vuelven a Facturas como cualquier validada.</div>`
+    :state.view==='csv'?`<div class="rev-note" style="border-color:var(--rd);margin:0 0 12px">Facturas <b>ya contabilizadas en el AS400 pero sin validar</b>: falta algo para validarlas (mira en cada una el aviso de arriba de la ficha y sus observaciones). <b>No salen en el Excel de pagos</b>. Al validarlas pasan a «Contabilizada» normal y ya se pueden aprobar y pagar.</div>`:'';
   return `<div class="card">
+    ${avisoSV}
     ${modoArchivo()?`<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 12px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:12.5px">
       <span style="color:var(--muted);flex:1;min-width:240px">Marca las facturas y pulsa <b>Descargar</b>: se guarda un PDF por factura, solo con la hoja de la factura,
         con el nombre del registro de IVA («3085 (8195) PROVEEDOR FRA 367 2026-09-30.pdf»). Con Chrome o Edge eliges la carpeta donde guardarlas.</span>
@@ -2114,8 +2167,8 @@ function viewFacturas(){
       <details class="multi" id="f-pago"><summary class="sel">${state.fPago.length?`Pago: ${esc(state.fPago.join(', '))}`:'Todas las formas de pago'}</summary>
         <div class="multi-op">${pagos.map(p=>`<label><input type="checkbox" value="${esc(p)}" ${state.fPago.includes(p)?'checked':''}> ${esc(p)}</label>`).join('')}
         ${state.fPago.length?'<button type="button" class="multi-limpiar" id="f-pago-limpiar">Quitar filtro</button>':''}</div></details>
-      <button class="btn-s${state.selModo?' ok':''}" id="sel-modo" title="Marca varias facturas para pasarlas a pagadas de una vez">${state.selModo?'✔ Seleccionando':'Seleccionar'}</button>
-      <button class="ico-btn" id="btn-export"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Resumen</button><button class="ico-btn" id="btn-export-as400"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>AS400</button><button class="ico-btn" id="btn-para-pago" title="Las facturas que estés viendo, con su fecha de vencimiento: el primer día 5 tras la fecha de la factura + los días de F.PAGO del Excel de proveedores"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Para pago</button><button class="ico-btn" id="btn-descargar-docs" title="Descarga los PDF de las facturas que estés viendo, en una carpeta por factura"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><polyline points="12 11 12 17"/><polyline points="9 14 12 17 15 14"/></svg>Documentos</button>
+      ${esFac?`<button class="btn-s${state.selModo?' ok':''}" id="sel-modo" title="Marca varias facturas para pasarlas a pagadas o a «A contabilizar sin validar» de una vez">${state.selModo?'✔ Seleccionando':'Seleccionar'}</button>`:''}
+      <button class="ico-btn" id="btn-export"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Resumen</button>${esFac?`<button class="ico-btn" id="btn-export-as400"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>AS400</button><button class="ico-btn" id="btn-para-pago" title="Las facturas que estés viendo, con su fecha de vencimiento: el primer día 5 tras la fecha de la factura + los días de F.PAGO del Excel de proveedores"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Para pago</button>`:''}<button class="ico-btn" id="btn-descargar-docs" title="Descarga los PDF de las facturas que estés viendo, en una carpeta por factura"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><polyline points="12 11 12 17"/><polyline points="9 14 12 17 15 14"/></svg>Documentos</button>
       </div>
     </div>
     ${tablaFacturas(ff,true)}
@@ -2271,8 +2324,8 @@ function tablaFacturas(ff,full){
     const arch=full&&modoArchivo()?(()=>{const ia=f.json_extraccion_ia||{},nom=nombreRegistroIva(f);
       return `<td class="sel-c" style="width:30px"><input type="checkbox" data-selfac="${f.id}" ${nom?'':'disabled'} ${state.selArchivo.has(f.id)?'checked':''}
         title="${esc(nom?'Se guardará como: '+nom:'Sin nº de registro de IVA: se podrá descargar cuando entre en un Excel del AS400')}"></td>`;})():'';
-    const selp=full&&state.selModo&&state.view==='facturas'?(()=>{const ok=puedePasarAPagada(f);
-      return `<td class="sel-c" style="width:30px"><input type="checkbox" data-selpago="${f.id}" ${ok?'':'disabled'} ${ok&&state.selPago.has(f.id)?'checked':''} title="${ok?'Marcar para pasar a pagada':esc(f.json_extraccion_ia?._pago?'Ya está pagada':'Solo se pueden pasar a pagadas las validadas o contabilizadas')}"></td>`;})():'';
+    const selp=full&&state.selModo&&state.view==='facturas'?(()=>{const pg=puedePasarAPagada(f),sv=puedeACSV(f),ok=pg||sv;
+      return `<td class="sel-c" style="width:30px"><input type="checkbox" data-selpago="${f.id}" ${ok?'':'disabled'} ${ok&&state.selPago.has(f.id)?'checked':''} title="${pg?'Marcar para pasar a pagada':sv?'Marcar para mandar a «A contabilizar sin validar»':esc(f.json_extraccion_ia?._pago?'Ya está pagada':'Solo se pueden pasar a pagadas las validadas o contabilizadas, y a «A contabilizar sin validar» las pendientes de validar')}"></td>`;})():'';
     return `<tr data-id="${f.id}">${selp}${arch}
       <td class="mono">${dt(f.fecha_factura||f.fecha_recepcion)}</td>
       <td class="mono" style="color:var(--muted)">${dt(f.fecha_recepcion||f.creado_en)}</td>
@@ -2286,7 +2339,7 @@ function tablaFacturas(ff,full){
       <td class="mono" style="white-space:nowrap">${c?`<b title="Contabilizada">C</b> ${dt(c)}`:'—'}</td>`;})():''}
       <td>${etiquetaTruenas(f)}${full&&modoArchivo()?(()=>{const ia=f.json_extraccion_ia||{},d=ia._descargada_registro;
         return d?''
-          :(nombreRegistroIva(f)?'':`<span class="bdg" style="background:var(--amber-s);color:var(--amber);margin-right:5px" title="Se marcó contabilizada sin pasar por el Excel del AS400">Sin nº registro IVA</span>`);})():''}${badgePago(f)}<span class="bdg s-${f.estado}">${esc(estadoLbl(f.estado))}</span>${(()=>{const m=validadaAMano(f);return m?`<span class="bdg" style="background:var(--amber);color:#fff;margin-left:5px" title="La validó una persona aunque faltaba respaldo">a mano · ${m}</span>`:'';})()}${f.notas_resolucion?`<span title="${esc(f.notas_resolucion)}" style="margin-left:5px;cursor:help;color:var(--amber)">✎</span>`:''}${esDeGiro(f)?'<span class="bdg domic" title="Se paga sola (giro o recibo domiciliado): solo hay que contabilizarla, NO pagarla otra vez">DOMICILIADA · YA PAGADA</span>':''}${sinCondiciones(f)?'<span class="bdg sincond" title="Este proveedor no está en el Excel de condiciones: hay que homologarlo">SIN CONDICIONES</span>':''}${badgesSenales(f)}</td>
+          :(nombreRegistroIva(f)?'':`<span class="bdg" style="background:var(--amber-s);color:var(--amber);margin-right:5px" title="Se marcó contabilizada sin pasar por el Excel del AS400">Sin nº registro IVA</span>`);})():''}${badgePago(f)}${badgeSinValidar(f)}<span class="bdg s-${f.estado}">${esc(estadoLbl(f.estado))}</span>${(()=>{const m=validadaAMano(f);return m?`<span class="bdg" style="background:var(--amber);color:#fff;margin-left:5px" title="La validó una persona aunque faltaba respaldo">a mano · ${m}</span>`:'';})()}${f.notas_resolucion?`<span title="${esc(f.notas_resolucion)}" style="margin-left:5px;cursor:help;color:var(--amber)">✎</span>`:''}${esDeGiro(f)?'<span class="bdg domic" title="Se paga sola (giro o recibo domiciliado): solo hay que contabilizarla, NO pagarla otra vez">DOMICILIADA · YA PAGADA</span>':''}${sinCondiciones(f)?'<span class="bdg sincond" title="Este proveedor no está en el Excel de condiciones: hay que homologarlo">SIN CONDICIONES</span>':''}${badgesSenales(f)}</td>
     </tr>`;
   }).join('');
   return `<div class="tbl-wrap"><table><thead><tr>
@@ -2653,6 +2706,8 @@ async function openDrawer(id){
         ${f.forma_pago_factura?`<br><span style="color:var(--muted);font-size:12.5px">La factura dice: «${esc(f.forma_pago_factura)}»</span>`:''}
       </div></div>`:''}
     ${avisoElim}
+    ${enACSV(f)?`<div class="rev-note" style="border-color:var(--rd)"><b style="color:var(--rd)">A contabilizar sin validar</b>${(()=>{const m=f.json_extraccion_ia._contabilizar_sin_validar||{};return (m.por?' · '+esc(m.por):'')+(m.fecha?' · '+dtL(m.fecha):'');})()}. Se contabiliza en el AS400 sin validar: no va al Excel del AS400 ni al de pagos. Cuando vuelva en el registro de IVA pasará a «Contabilizadas sin validar».</div>`:''}
+    ${enCSV(f)?`<div class="rev-note" style="border-color:var(--rd)"><b style="color:var(--rd)">Contabilizada sin validar</b>${(()=>{const r=f.json_extraccion_ia._registro_iva||{};return r.numero_registro?' · nº registro '+esc(r.numero_registro):'';})()}. Ya está en el AS400, pero no se paga hasta validarla. Al validarla pasa a «Contabilizada» y ya se puede aprobar y pagar.</div>`:''}
     ${bannerSenales(f)}
     ${!f.eliminada?`<div class="dr-actions">
       ${esPend?`<button class="act-btn ok" data-act="VALIDADA" data-id="${f.id}">${svg(ICN.check)}Validar</button>
@@ -2665,6 +2720,8 @@ async function openDrawer(id){
         :`<button class="act-btn cont" data-aprobar="${f.id}" style="white-space:nowrap" title="Aprobarla para pago: pasa a la sección «Aprobadas»">${svg(ICN.check)}APROBADA PAGAR</button>`):''}
       ${f.json_extraccion_ia?._pago||pagable(f)?(!f.json_extraccion_ia?._pago?`<button class="act-btn pay" data-act="PAGADA" data-id="${f.id}" title="Ya se ha pagado. Pasa a «Pagadas» cuando esté contabilizada; mientras, sigue en el listado como «Pagada · sin contabilizar»">${svg(ICN.card)}Marcar pagada</button>`:`<button class="act-btn del" data-despagada="${f.id}" title="Deshacer: devolver la factura al listado general">${svg('<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/>')}No pagada</button>`):''}
       <button class="act-btn cont" data-manual="${f.id}" title="Subir albaranes, pedidos u otros papeles que estén guardados en otro sitio (uno o varios a la vez) y ponerlos con esta factura">${svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>')}Añadir manualmente</button>
+      ${puedeACSV(f)?`<button class="act-btn acsv" data-acsv="${f.id}" title="Contabilizarla en el AS400 sin validarla. No irá al Excel del AS400 ni al de pagos, y no se podrá aprobar ni pagar hasta validarla">${svg('<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h8M8 14h4"/>')}A contabilizar sin validar</button>`:''}
+      ${enACSV(f)?`<button class="act-btn no" data-quitar-acsv="${f.id}" title="Quitarla de «A contabilizar sin validar»: vuelve al listado de Facturas">${svg('<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/>')}Quitar de A contabilizar sin validar</button>`:''}
       ${botonesExtraFicha(f)}
       <button class="act-btn del" data-del="${f.id}" title="Quitar del listado y del Excel de contabilidad">${svg('<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>')}Eliminar</button>
     </div>
@@ -2949,6 +3006,8 @@ async function openDrawer(id){
       </div>`;})()}`;
   $('#dr-body').scrollTop=0;
   bindObservaciones();
+  document.querySelectorAll('#dr-body [data-acsv]').forEach(b=>b.onclick=()=>marcarSinValidar([b.dataset.acsv],true,b));
+  document.querySelectorAll('#dr-body [data-quitar-acsv]').forEach(b=>b.onclick=()=>marcarSinValidar([b.dataset.quitarAcsv],false,b));
   bindAnotar($('#dr-body'),()=>openDrawer(id));
   document.querySelectorAll('#dr-body [data-act]').forEach(b=>b.onclick=()=>resolverFactura(b.dataset.id,b.dataset.act));
   document.querySelectorAll('#dr-body [data-del]').forEach(b=>b.onclick=()=>eliminarFactura(b.dataset.del));
@@ -3973,7 +4032,7 @@ function nombreLineaRegistro(r){
 // Varios filtros a la vez; «quickFilter» es el filtro cuando solo hay uno (lo usan el modo
 // archivo de «Contabilizadas» y quien llega desde el Resumen).
 function ponerFiltros(v){state.filtros=v;state.quickFilter=v.length===1?v[0]:'';}
-const modoArchivo=()=>state.view==='facturas'&&state.quickFilter==='contabilizadas';
+const modoArchivo=()=>(state.view==='facturas'&&state.quickFilter==='contabilizadas')||state.view==='csv';
 // Etiqueta amarilla «Descargada para Truenas» (Rubén, 23/10/2026): que se vea en
 // todas partes que esa factura ya se guardó para pasarla a Truenas.
 function etiquetaTruenas(f){

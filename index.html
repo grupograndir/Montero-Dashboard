@@ -1761,7 +1761,8 @@ function enCSV(f){return marcaSinValidar(f)&&!!(f.json_extraccion_ia||{})._conta
 function puedeACSV(f){const ia=f.json_extraccion_ia||{};return !ia._contabilizar_sin_validar&&!f.eliminada&&!f.es_duplicado&&!ia._pago&&ESTADOS_ACSV.includes(f.estado);}
 function badgeSinValidar(f){
   if(enCSV(f)){const r=(f.json_extraccion_ia||{})._registro_iva||{};
-    return `<span class="bdg csv" title="Contabilizada en el AS400 sin validar${r.numero_registro?' · nº registro '+esc(r.numero_registro):''}. No se paga hasta validarla">Contab. sin validar</span>`;}
+    const x=(f.json_extraccion_ia||{})._exportada_csv;
+    return `<span class="bdg csv" title="Contabilizada en el AS400 sin validar${r.numero_registro?' · nº registro '+esc(r.numero_registro):''}. No se paga hasta validarla${x?'. Exportada a Excel'+(x.fecha?' el '+dt(x.fecha):''):''}">Contab. sin validar${x?' · exportada':''}</span>`;}
   if(enACSV(f)){const m=(f.json_extraccion_ia||{})._contabilizar_sin_validar||{};
     return `<span class="bdg acsv" title="Marcada${m.por?' por '+esc(m.por):''}${m.fecha?' el '+dt(m.fecha):''} para contabilizar sin validar">A contab. sin validar</span>`;}
   return '';
@@ -2146,9 +2147,11 @@ function viewFacturas(){
   // que los tenga en cuenta el sistema y los vaya arreglando él mismo». Siguen en
   // configuracion.salud_sistema y en logs/PROBLEMAS.txt para soporte.
   const esFac=state.view==='facturas';
-  const avisoSV=state.view==='acsv'?`<div class="rev-note" style="border-color:var(--rd);margin:0 0 12px">Facturas <b>sin validar</b> marcadas para contabilizarlas en el AS400. <b>No van al Excel del AS400 ni al de pagos</b> y no se pueden aprobar ni pagar. Cuando vuelvan en el Excel del registro de IVA pasan solas a «Contabilizadas sin validar». Si se validan antes, vuelven a Facturas como cualquier validada.</div>`
-    :state.view==='csv'?`<div class="rev-note" style="border-color:var(--rd);margin:0 0 12px">Facturas <b>ya contabilizadas en el AS400 pero sin validar</b>: falta algo para validarlas (mira en cada una el aviso de arriba de la ficha y sus observaciones). <b>No salen en el Excel de pagos</b>. Al validarlas pasan a «Contabilizada» normal y ya se pueden aprobar y pagar.</div>`:'';
+  const avisoSV=state.view==='acsv'?`<div class="rev-note" style="border-color:var(--rd);margin:0 0 12px"><div>Facturas <b>sin validar</b> marcadas para contabilizarlas en el AS400. <b>No van al Excel del AS400 ni al de pagos</b> y no se pueden aprobar ni pagar. Cuando vuelvan en el Excel del registro de IVA pasan solas a «Contabilizadas sin validar». Si se validan antes, vuelven a Facturas como cualquier validada.</div></div>`
+    :state.view==='csv'?`<div class="rev-note" style="border-color:var(--rd);margin:0 0 12px"><div>Facturas <b>ya contabilizadas en el AS400 pero sin validar</b>: falta algo para validarlas (mira en cada una el aviso de arriba de la ficha y sus observaciones). <b>No salen en el Excel de pagos</b>. Al validarlas pasan a «Contabilizada» normal y ya se pueden aprobar y pagar.</div></div>`:'';
+  const botonCSV=state.view==='csv'?`<div style="display:flex;justify-content:flex-end;margin:0 0 10px"><button class="btn-s ok" id="btn-export-csv" title="Descarga un Excel con las facturas de esta sección que aún no se han exportado (nº proveedor, proveedor, delegación, nº factura, fecha e importe). Al descargarlas quedan marcadas como exportadas">📥 Exportar Excel${(()=>{const n=state.facturas.filter(f=>enCSV(f)&&!(f.json_extraccion_ia||{})._exportada_csv).length;return n?` (${n})`:'';})()}</button></div>`:'';
   return `<div class="card">
+    ${botonCSV}
     ${avisoSV}
     ${modoArchivo()?`<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 12px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:12.5px">
       <span style="color:var(--muted);flex:1;min-width:240px">Marca las facturas y pulsa <b>Descargar</b>: se guarda un PDF por factura, solo con la hoja de la factura,
@@ -3654,6 +3657,7 @@ function bindRango(){
   const be=$('#btn-export');if(be)be.onclick=exportExcel;
   const ba=$('#btn-export-as400');if(ba)ba.onclick=exportAS400;
   const bp=$('#btn-para-pago');if(bp)bp.onclick=exportParaPago;
+  const bc=$('#btn-export-csv');if(bc)bc.onclick=()=>exportContabSinValidar(bc);
   const bd=$('#btn-descargar-docs');if(bd)bd.onclick=descargarDocumentos;
 }
 $('#btn-leyenda').onclick=openLegend;
@@ -3760,6 +3764,46 @@ function filaParaPago(f,v){
           serialExcel(fechaLocal(f.fecha_factura)),serialExcel(v),
           (t==null||t===''||!isFinite(n))?'':Math.round(n*100)/100,
           delegacionCiudad(f)||'',''];
+}
+// Excel de «Contabilizadas sin validar» (Verónica, 14/12/2026): todas las de la sección que no se hayan exportado antes,
+// con estas columnas y en este orden. Se leen de la base (no de lo cargado), así el Del/al no deja ninguna fuera.
+// Al bajarlo, cada una queda con _exportada_csv {fecha, por} y no vuelve a salir.
+const CABECERA_CSV=['Nº Proveedor','Proveedor','Delegación','Nº Factura','Fecha Factura','Importe Factura'];
+function filaContabSinValidar(f){
+  const t=f.total_factura, n=+t;
+  return [codigoProv(f)||'',nombreProv(f)||'',delegacionCiudad(f)||'',f.numero_factura||'',
+          serialExcel(fechaLocal(f.fecha_factura)),(t==null||t===''||!isFinite(n))?'':Math.round(n*100)/100];
+}
+async function exportContabSinValidar(btn){
+  if(btn&&btn.disabled)return;
+  if(btn)btn.disabled=true;
+  try{
+    const todas=await api('facturas_procesadas?select=*&json_extraccion_ia->_contabilizada_sin_validar=not.is.null&eliminada=is.false&order=fecha_factura.asc.nullslast&limit=5000');
+    const ff=todas.filter(f=>enCSV(f)&&!(f.json_extraccion_ia||{})._exportada_csv);
+    if(!ff.length){toast('No hay facturas nuevas que exportar: todas las de esta sección ya se exportaron','err');return;}
+    const filas=ff.map(filaContabSinValidar);
+    const ws=XLSX.utils.aoa_to_sheet([CABECERA_CSV,...filas]);
+    for(let r=2;r<=filas.length+1;r++){
+      const fe=ws['E'+r];if(fe&&fe.t==='n')fe.z='dd/mm/yyyy';
+      const im=ws['F'+r];if(im&&im.t==='n')im.z='#,##0.00 "€"';
+    }
+    ws['!cols']=[{wch:13},{wch:42},{wch:18},{wch:22},{wch:13},{wch:16}];
+    ws['!autofilter']={ref:`A1:F${filas.length+1}`};
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,ws,'CONTAB SIN VALIDAR');
+    XLSX.writeFile(wb,`CONTABILIZADAS SIN VALIDAR ${hoyISO()}.xlsx`);
+    const quien=(_session?.user?.email||'Panel'),ahora=new Date().toISOString(),fallos=[];
+    for(const f of ff){
+      try{const ia=Object.assign({},f.json_extraccion_ia||{});ia._exportada_csv={fecha:ahora,por:quien};
+        await guardarIA(f.id,ia,f.json_extraccion_ia);}
+      catch(e){console.error(e);fallos.push(f.numero_factura||'?');}
+    }
+    await loadAll();
+    const suma=filas.reduce((s,x)=>s+(+x[5]||0),0);
+    if(fallos.length)alert(`Excel descargado con ${ff.length} facturas.\n\nNo se han podido marcar como exportadas ${fallos.length} (volverán a salir la próxima vez): ${fallos.join(', ')}`);
+    else toast(`Excel descargado: ${ff.length} factura${ff.length!==1?'s':''} por ${eur(suma)}. Quedan marcadas como exportadas`);
+  }catch(e){console.error(e);toast('No se ha podido sacar el Excel','err');}
+  finally{if(btn&&btn.isConnected)btn.disabled=false;}
 }
 function exportParaPago(){
   const ff=(state.view==='facturas'?filtradas():[]).filter(f=>!f.eliminada);

@@ -394,6 +394,13 @@ details.raw pre{background:#0f172a;color:#cbd5e1;padding:14px;border-radius:10px
 .act-btn.acsv:hover{filter:brightness(.92)}
 .bdg.acsv{background:var(--rd);color:#fff;margin-right:5px}
 .bdg.csv{background:#fde2e2;color:var(--rd);border:1px solid var(--rd);margin-right:5px}
+.bdg.yaexp{background:#e0ecff;color:#1d4ed8;border:1px solid #93b4f5;margin-right:5px}
+.sv-ov{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:200;display:flex;align-items:center;justify-content:center}
+.sv-box{background:var(--card,#fff);border-radius:12px;padding:20px 22px;width:min(640px,94vw);max-height:86vh;display:flex;flex-direction:column;gap:12px;box-shadow:0 20px 50px rgba(0,0,0,.25);font-size:13.5px}
+.sv-lista{overflow:auto;border:1px solid var(--line);border-radius:8px;max-height:46vh}
+.sv-lista label{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line-2);cursor:pointer}
+.sv-lista label:last-child{border-bottom:0}
+.sv-botones{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .act-btn.no:hover{background:var(--rd);color:#fff}
 .act-btn.cont{background:#fff;color:var(--green);border:1px solid var(--green)}
 .act-btn.cont:hover{background:var(--green);color:#fff}
@@ -1759,13 +1766,33 @@ function marcaSinValidar(f){const ia=f.json_extraccion_ia||{};return !!ia._conta
 function enACSV(f){return marcaSinValidar(f)&&!(f.json_extraccion_ia||{})._contabilizada_sin_validar;}
 function enCSV(f){return marcaSinValidar(f)&&!!(f.json_extraccion_ia||{})._contabilizada_sin_validar;}
 function puedeACSV(f){const ia=f.json_extraccion_ia||{};return !ia._contabilizar_sin_validar&&!f.eliminada&&!f.es_duplicado&&!ia._pago&&ESTADOS_ACSV.includes(f.estado);}
+// «Ya exportada» (Verónica, 16/12/2026): la factura ya salió en el Excel de su sección (E-134/E-135).
+function etiquetaYaExportada(x){return x?`<span class="bdg yaexp" title="Ya salió en el Excel de esta sección${x.fecha?' el '+dt(x.fecha):''}${x.por?' ('+esc(x.por)+')':''}">Ya exportada</span>`:'';}
+// Pasar a mano de «A contabilizar sin validar» a «Contabilizadas sin validar» y devolverla (Verónica, 16/12/2026; E-135).
+// A mano: _contabilizada_sin_validar {fecha, por, manual:true}, sin nº de registro. Solo se devuelve lo pasado a mano: la que
+// vino en el registro de IVA ya está en el AS400 y casada con su línea; quitarle la marca la mandaría otra vez al Excel del AS400.
+const puedeDevolverACSV=f=>enCSV(f)&&!!((f.json_extraccion_ia||{})._contabilizada_sin_validar||{}).manual&&!((f.json_extraccion_ia||{})._contabilizada_sin_validar||{}).numero_registro;
+async function pasarAContabSinValidar(id,poner,btn){
+  const f=facturaLocal(id);if(!f||(poner?!enACSV(f):!puedeDevolverACSV(f)))return;
+  if(!confirm(poner
+    ?`¿Enviar la factura ${f.numero_factura||''} (${eur(f.total_factura)}) a «Contabilizadas sin validar»?\n\nQueda como contabilizada en el AS400 sin validar, sin nº de registro (si después llega en el registro de IVA, se le pone). Sigue sin pagarse hasta validarla.`
+    :`¿Devolver la factura ${f.numero_factura||''} a «A contabilizar sin validar»?`))return;
+  if(btn)btn.disabled=true;
+  try{const ia=Object.assign({},f.json_extraccion_ia||{});
+    if(poner)ia._contabilizada_sin_validar={fecha:new Date().toISOString(),por:(_session?.user?.email||'Panel'),manual:true};
+    else delete ia._contabilizada_sin_validar;
+    await guardarIA(f.id,ia,f.json_extraccion_ia);
+    closeDrawer();await loadAll();
+    toast(poner?'Enviada a «Contabilizadas sin validar»':'Devuelta a «A contabilizar sin validar»');}
+  catch(e){console.error(e);toast('No se ha podido guardar','err');if(btn)btn.disabled=false;}
+}
 function badgeSinValidar(f){
   if(enCSV(f)){const r=(f.json_extraccion_ia||{})._registro_iva||{};
-    const x=(f.json_extraccion_ia||{})._exportada_csv;
-    return `<span class="bdg csv" title="Contabilizada en el AS400 sin validar${r.numero_registro?' · nº registro '+esc(r.numero_registro):''}. No se paga hasta validarla${x?'. Exportada a Excel'+(x.fecha?' el '+dt(x.fecha):''):''}">Contab. sin validar${x?' · exportada':''}</span>`;}
+    const x=(f.json_extraccion_ia||{})._exportada_csv, c=(f.json_extraccion_ia||{})._contabilizada_sin_validar||{};
+    return `<span class="bdg csv" title="Contabilizada en el AS400 sin validar${r.numero_registro?' · nº registro '+esc(r.numero_registro):c.manual?' · pasada a mano'+(c.por?' por '+esc(c.por):''):''}. No se paga hasta validarla">Contab. sin validar</span>${etiquetaYaExportada(x)}`;}
   if(enACSV(f)){const m=(f.json_extraccion_ia||{})._contabilizar_sin_validar||{};
     const x=(f.json_extraccion_ia||{})._exportada_acsv;
-    return `<span class="bdg acsv" title="Marcada${m.por?' por '+esc(m.por):''}${m.fecha?' el '+dt(m.fecha):''} para contabilizar sin validar${x?'. Exportada a Excel'+(x.fecha?' el '+dt(x.fecha):''):''}">A contab. sin validar${x?' · exportada':''}</span>`;}
+    return `<span class="bdg acsv" title="Marcada${m.por?' por '+esc(m.por):''}${m.fecha?' el '+dt(m.fecha):''} para contabilizar sin validar">A contab. sin validar</span>${etiquetaYaExportada(x)}`;}
   return '';
 }
 async function marcarSinValidar(ids,poner,btn){
@@ -2148,7 +2175,7 @@ function viewFacturas(){
   // que los tenga en cuenta el sistema y los vaya arreglando él mismo». Siguen en
   // configuracion.salud_sistema y en logs/PROBLEMAS.txt para soporte.
   const esFac=state.view==='facturas';
-  const avisoSV=state.view==='acsv'?`<div class="rev-note" style="border-color:var(--rd);margin:0 0 12px"><div>Facturas <b>sin validar</b> marcadas para contabilizarlas en el AS400. <b>No van al Excel del AS400 ni al de pagos</b> y no se pueden aprobar ni pagar. Cuando vuelvan en el Excel del registro de IVA pasan solas a «Contabilizadas sin validar». Si se validan antes, vuelven a Facturas como cualquier validada.</div></div>`
+  const avisoSV=state.view==='acsv'?`<div class="rev-note" style="border-color:var(--rd);margin:0 0 12px"><div>Facturas <b>sin validar</b> marcadas para contabilizarlas en el AS400. <b>No van al Excel del AS400 ni al de pagos</b> y no se pueden aprobar ni pagar. Cuando vuelvan en el Excel del registro de IVA pasan solas a «Contabilizadas sin validar» (o a mano, desde la ficha: «Enviar a contabilizadas sin validar»). Si se validan antes, vuelven a Facturas como cualquier validada.</div></div>`
     :state.view==='csv'?`<div class="rev-note" style="border-color:var(--rd);margin:0 0 12px"><div>Facturas <b>ya contabilizadas en el AS400 pero sin validar</b>: falta algo para validarlas (mira en cada una el aviso de arriba de la ficha y sus observaciones). <b>No salen en el Excel de pagos</b>. Al validarlas pasan a «Contabilizada» normal y ya se pueden aprobar y pagar.</div></div>`:'';
   const exSV=EXPORT_SV[state.view];
   const botonCSV=exSV?`<div style="display:flex;justify-content:flex-end;margin:0 0 10px"><button class="btn-s ok" id="btn-export-sv" title="Descarga un Excel con las facturas de esta sección que aún no se han exportado (nº proveedor, proveedor, delegación, nº factura, fecha e importe). Al descargarlas quedan marcadas como exportadas">Exportar Excel${(()=>{const n=state.facturas.filter(f=>exSV.esta(f)&&!(f.json_extraccion_ia||{})[exSV.marca]).length;return n?` (${n})`:'';})()}</button></div>`:'';
@@ -2711,8 +2738,8 @@ async function openDrawer(id){
         ${f.forma_pago_factura?`<br><span style="color:var(--muted);font-size:12.5px">La factura dice: «${esc(f.forma_pago_factura)}»</span>`:''}
       </div></div>`:''}
     ${avisoElim}
-    ${enACSV(f)?`<div class="rev-note" style="border-color:var(--rd)"><b style="color:var(--rd)">A contabilizar sin validar</b>${(()=>{const m=f.json_extraccion_ia._contabilizar_sin_validar||{};return (m.por?' · '+esc(m.por):'')+(m.fecha?' · '+dtL(m.fecha):'');})()}. Se contabiliza en el AS400 sin validar: no va al Excel del AS400 ni al de pagos. Cuando vuelva en el registro de IVA pasará a «Contabilizadas sin validar».</div>`:''}
-    ${enCSV(f)?`<div class="rev-note" style="border-color:var(--rd)"><b style="color:var(--rd)">Contabilizada sin validar</b>${(()=>{const r=f.json_extraccion_ia._registro_iva||{};return r.numero_registro?' · nº registro '+esc(r.numero_registro):'';})()}. Ya está en el AS400, pero no se paga hasta validarla. Al validarla pasa a «Contabilizada» y ya se puede aprobar y pagar.</div>`:''}
+    ${enACSV(f)?`<div class="rev-note" style="border-color:var(--rd)"><div><b style="color:var(--rd)">A contabilizar sin validar</b>${(()=>{const m=f.json_extraccion_ia._contabilizar_sin_validar||{};return (m.por?' · '+esc(m.por):'')+(m.fecha?' · '+dtL(m.fecha):'');})()}. Se contabiliza en el AS400 sin validar: no va al Excel del AS400 ni al de pagos. Cuando vuelva en el registro de IVA pasará a «Contabilizadas sin validar».</div></div>`:''}
+    ${enCSV(f)?`<div class="rev-note" style="border-color:var(--rd)"><div><b style="color:var(--rd)">Contabilizada sin validar</b>${(()=>{const r=f.json_extraccion_ia._registro_iva||{},c=f.json_extraccion_ia._contabilizada_sin_validar||{};return r.numero_registro?' · nº registro '+esc(r.numero_registro):c.manual?' · pasada a mano'+(c.por?' por '+esc(c.por):'')+(c.fecha?' · '+dtL(c.fecha):'')+' (sin nº de registro todavía)':'';})()}. ${(f.json_extraccion_ia._registro_iva||{}).numero_registro?'Vino en el registro de IVA: no se puede devolver a «A contabilizar sin validar». ':''}Ya está en el AS400, pero no se paga hasta validarla. Al validarla pasa a «Contabilizada» y ya se puede aprobar y pagar.</div></div>`:''}
     ${bannerSenales(f)}
     ${!f.eliminada?`<div class="dr-actions">
       ${esPend?`<button class="act-btn ok" data-act="VALIDADA" data-id="${f.id}">${svg(ICN.check)}Validar</button>
@@ -2726,6 +2753,8 @@ async function openDrawer(id){
       ${f.json_extraccion_ia?._pago||pagable(f)?(!f.json_extraccion_ia?._pago?`<button class="act-btn pay" data-act="PAGADA" data-id="${f.id}" title="Ya se ha pagado. Pasa a «Pagadas» cuando esté contabilizada; mientras, sigue en el listado como «Pagada · sin contabilizar»">${svg(ICN.card)}Marcar pagada</button>`:`<button class="act-btn del" data-despagada="${f.id}" title="Deshacer: devolver la factura al listado general">${svg('<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/>')}No pagada</button>`):''}
       <button class="act-btn cont" data-manual="${f.id}" title="Subir albaranes, pedidos u otros papeles que estén guardados en otro sitio (uno o varios a la vez) y ponerlos con esta factura">${svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>')}Añadir manualmente</button>
       ${puedeACSV(f)?`<button class="act-btn acsv" data-acsv="${f.id}" title="Contabilizarla en el AS400 sin validarla. No irá al Excel del AS400 ni al de pagos, y no se podrá aprobar ni pagar hasta validarla">${svg('<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h8M8 14h4"/>')}A contabilizar sin validar</button>`:''}
+      ${enACSV(f)?`<button class="act-btn acsv" data-a-csv="${f.id}" title="Ya está contabilizada en el AS400: pasarla a «Contabilizadas sin validar» sin esperar al registro de IVA">${svg('<polyline points="9 18 15 12 9 6"/>')}Enviar a contabilizadas sin validar</button>`:''}
+      ${puedeDevolverACSV(f)?`<button class="act-btn no" data-volver-acsv="${f.id}" title="Devolverla a «A contabilizar sin validar» (solo las pasadas a mano, no las que vinieron en el registro de IVA)">${svg('<polyline points="15 18 9 12 15 6"/>')}Devolver a A contabilizar sin validar</button>`:''}
       ${enACSV(f)?`<button class="act-btn no" data-quitar-acsv="${f.id}" title="Quitarla de «A contabilizar sin validar»: vuelve al listado de Facturas">${svg('<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/>')}Quitar de A contabilizar sin validar</button>`:''}
       ${botonesExtraFicha(f)}
       <button class="act-btn del" data-del="${f.id}" title="Quitar del listado y del Excel de contabilidad">${svg('<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>')}Eliminar</button>
@@ -3013,6 +3042,8 @@ async function openDrawer(id){
   bindObservaciones();
   document.querySelectorAll('#dr-body [data-acsv]').forEach(b=>b.onclick=()=>marcarSinValidar([b.dataset.acsv],true,b));
   document.querySelectorAll('#dr-body [data-quitar-acsv]').forEach(b=>b.onclick=()=>marcarSinValidar([b.dataset.quitarAcsv],false,b));
+  document.querySelectorAll('#dr-body [data-a-csv]').forEach(b=>b.onclick=()=>pasarAContabSinValidar(b.dataset.aCsv,true,b));
+  document.querySelectorAll('#dr-body [data-volver-acsv]').forEach(b=>b.onclick=()=>pasarAContabSinValidar(b.dataset.volverAcsv,false,b));
   bindAnotar($('#dr-body'),()=>openDrawer(id));
   document.querySelectorAll('#dr-body [data-act]').forEach(b=>b.onclick=()=>resolverFactura(b.dataset.id,b.dataset.act));
   document.querySelectorAll('#dr-body [data-del]').forEach(b=>b.onclick=()=>eliminarFactura(b.dataset.del));
@@ -3780,14 +3811,50 @@ function filaContabSinValidar(f){
   return [codigoProv(f)||'',nombreProv(f)||'',delegacionCiudad(f)||'',f.numero_factura||'',
           serialExcel(fechaLocal(f.fecha_factura)),(t==null||t===''||!isFinite(n))?'':Math.round(n*100)/100];
 }
+// Antes de bajar el Excel (Verónica, 16/12/2026; E-135): aviso de que solo van las no exportadas y botón para añadir,
+// marcándolas, facturas ya exportadas. Devuelve las ya exportadas elegidas ([] si ninguna) o null si se cancela.
+function elegirExportSV(nuevas,yaExp){
+  return new Promise(fin=>{
+    const ov=document.createElement('div');ov.className='sv-ov';
+    const fila=f=>{const x=(f.json_extraccion_ia||{})[EXPORT_SV[state.view]?.marca]||{};
+      return `<label><input type="checkbox" data-svx="${f.id}"><span style="flex:1"><b>${esc(f.numero_factura||'(sin nº)')}</b> · ${esc(textoProv(f))}</span><span style="white-space:nowrap">${eur(f.total_factura)}</span><span style="color:var(--muted);white-space:nowrap;font-size:12px">${x.fecha?'exportada '+dt(x.fecha):''}</span></label>`;};
+    ov.innerHTML=`<div class="sv-box" role="dialog" aria-modal="true">
+      <div style="font-size:16px;font-weight:700">Exportar Excel</div>
+      <div class="rev-note" style="margin:0"><div>Solo se exportan las facturas <b>no exportadas antes</b>: ${nuevas.length?`<b>${nuevas.length}</b>.`:'<b>ninguna</b> (todas las de esta sección ya se exportaron).'}
+        ${yaExp.length?`Si quieres que salgan también algunas ya exportadas, pulsa «Añadir facturas ya exportadas» y márcalas.`:''}</div></div>
+      ${yaExp.length?`<div><button class="btn-s" id="sv-anadir">Añadir facturas ya exportadas (${yaExp.length})</button></div>
+      <div id="sv-elegir" style="display:none;flex-direction:column;gap:6px">
+        <label style="display:flex;gap:6px;align-items:center;font-size:12.5px"><input type="checkbox" id="sv-todas"> Marcar todas</label>
+        <div class="sv-lista">${yaExp.map(fila).join('')}</div></div>`:''}
+      <div class="sv-botones"><button class="btn-s" id="sv-cancelar">Cancelar</button><button class="btn-s ok" id="sv-bajar">Descargar Excel</button></div>
+    </div>`;
+    document.body.appendChild(ov);
+    const marcadas=()=>[...ov.querySelectorAll('[data-svx]:checked')].map(c=>c.dataset.svx);
+    const cuenta=()=>{const n=nuevas.length+marcadas().length;const b=ov.querySelector('#sv-bajar');b.textContent=`Descargar Excel (${n})`;b.disabled=!n;};
+    const cerrar=v=>{ov.remove();document.removeEventListener('keydown',esc_);fin(v);};
+    const esc_=e=>{if(e.key==='Escape')cerrar(null);};
+    document.addEventListener('keydown',esc_);
+    ov.onclick=e=>{if(e.target===ov)cerrar(null);};
+    const an=ov.querySelector('#sv-anadir');if(an)an.onclick=()=>{ov.querySelector('#sv-elegir').style.display='flex';an.style.display='none';};
+    const td=ov.querySelector('#sv-todas');if(td)td.onchange=()=>{ov.querySelectorAll('[data-svx]').forEach(c=>c.checked=td.checked);cuenta();};
+    ov.querySelectorAll('[data-svx]').forEach(c=>c.onchange=cuenta);
+    ov.querySelector('#sv-cancelar').onclick=()=>cerrar(null);
+    ov.querySelector('#sv-bajar').onclick=()=>{const ids=new Set(marcadas());cerrar(yaExp.filter(f=>ids.has(f.id)));};
+    cuenta();
+  });
+}
 async function exportContabSinValidar(btn,sec){
   const X=EXPORT_SV[sec];if(!X)return;
   if(btn&&btn.disabled)return;
   if(btn)btn.disabled=true;
   try{
     const todas=await api(`facturas_procesadas?select=*&json_extraccion_ia->${X.clave}=not.is.null&eliminada=is.false&order=fecha_factura.asc.nullslast&limit=5000`);
-    const ff=todas.filter(f=>X.esta(f)&&!(f.json_extraccion_ia||{})[X.marca]);
-    if(!ff.length){toast('No hay facturas nuevas que exportar: todas las de esta sección ya se exportaron','err');return;}
+    const nuevas=todas.filter(f=>X.esta(f)&&!(f.json_extraccion_ia||{})[X.marca]);
+    const yaExp=todas.filter(f=>X.esta(f)&&!!(f.json_extraccion_ia||{})[X.marca]);
+    if(!nuevas.length&&!yaExp.length){toast('No hay facturas en esta sección','err');return;}
+    const elegidas=await elegirExportSV(nuevas,yaExp);
+    if(!elegidas)return;
+    const ff=[...nuevas,...elegidas];
     const filas=ff.map(filaContabSinValidar);
     const ws=XLSX.utils.aoa_to_sheet([CABECERA_CSV,...filas]);
     for(let r=2;r<=filas.length+1;r++){
